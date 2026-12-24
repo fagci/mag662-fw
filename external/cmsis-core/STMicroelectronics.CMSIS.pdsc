@@ -1,0 +1,515 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:stm32="https://developer.st.com/schemas/stm32cube/1.0.0" schemaVersion="1.7.55" xsi:noNamespaceSchemaLocation="PACK.xsd" xsi:schemaLocation="https://developer.st.com/schemas/stm32cube/1.0.0 stm32cube.xsd">
+  <name>CMSIS</name>
+  <environments>
+    <environment name="STM32Cube">
+      <stm32:pack type="UTILITY" friendlyName="cmsis" shortDesc="Common Microcontroller Software Interface Standard">
+        <relocation-info parent="arch" layer="" element=""/>
+        <no-compatibility-constraint/>
+      </stm32:pack>
+    </environment>
+  </environments>
+  <ECCN>
+    <ECCN-EU>NEC</ECCN-EU>
+    <ECCN-US>5D992.c</ECCN-US>
+  </ECCN>
+  <description overview="./CMSIS/Documentation/Overview.md">CMSIS (Common Microcontroller Software Interface Standard)</description>
+  <vendor>STMicroelectronics</vendor>
+  <license>LICENSE.md</license>
+  <changelogs>
+    <changelog id="Release Notes" name="https://github.com/ARM-software/CMSIS_6/releases"/>
+  </changelogs>
+  <url>https://developer.st.com/st-pack-server/api/v1/pack/</url>
+  <repository type="git">https://github.com/ARM-software/CMSIS_6.git</repository>
+
+  <releases>
+    <release version="6.4.0" date="2026-10-08" tag="v6.4.0">
+      CMSIS-Core: 6.4.0
+       - Added initial support for Armv8-A, Armv7-R, and Armv8-R profiles
+       - Added TI Arm Clang compiler support
+       - Added SCB Secure Fault Status and Secure Fault Address Register bitfield definitions; deprecated the corresponding SAU definitions
+       - Improved D-Cache disable handling and fixed MPU attribute handling
+       - Fixed TI Arm Clang program start definition
+      CMSIS-CMSIS-RTOS2: 2.3.0
+       - (unchanged)
+      CMSIS-Driver: 2.12.0
+       - Updated Ethernet API to 2.3.0 with Gigabit Ethernet support
+       - Updated MCI API to 2.5.0 with UHS-I voltage switching and re-tuning support
+    </release>
+    <release version="6.3.0" date="2026-01-12" tag="v6.3.0">
+      CMSIS-Core: 6.2.0
+       - Added support for ArmChina STAR-MC3
+       - Minor fixes and enhancements:
+         - Added missing CPPWR definitions for Armv8-M Mainline cores
+         - Added support for picolibc startup mechanism to GCC compiler
+         - Fixed GCC FPSCR intrinsics for AArch64
+         - Fixed MPU Normal Memory Attributes for Armv8-M MPU
+         - Added ERRBNK definition for Cortex-M7
+         - Fixed function prototype warnings for IAR compiler
+         - Reworked __NVIC_SystemReset for Armv8.1-M devices
+      CMSIS-CMSIS-RTOS2: 2.3.0
+       - (unchanged)
+      CMSIS-Driver: 2.11.0
+       - (unchanged)
+    </release>
+  </releases>
+
+  <taxonomy>
+    <description Cclass="Audio">Software components for audio processing</description>
+    <description Cclass="Board Support">Generic Interfaces for Evaluation and Development Boards</description>
+    <description Cclass="Board Part">Drivers that support an external component available on an evaluation board</description>
+    <description Cclass="Compiler">Compiler Software Extensions</description>
+    <description Cclass="CMSIS" doc="CMSIS/Documentation/html/General/index.html">Cortex Microcontroller Software Interface Components</description>
+    <description Cclass="CMSIS Driver" doc="CMSIS/Documentation/html/Driver/index.html">Unified Device Drivers compliant to CMSIS-Driver Specifications</description>
+    <description Cclass="Device" doc="CMSIS/Documentation/html/Core/index.html">Startup, System Setup</description>
+    <description Cclass="Data Exchange">Data exchange or data formatter</description>
+    <description Cclass="Extension Board">Drivers that support an extension board or shield</description>
+    <description Cclass="File System">File Drive Support and File System</description>
+    <description Cclass="IoT Client">IoT cloud client connector</description>
+    <description Cclass="IoT Service">IoT specific services</description>
+    <description Cclass="IoT Utility">IoT specific software utility</description>
+    <description Cclass="Graphics">Graphical User Interface</description>
+    <description Cclass="Network">Network Stack using Internet Protocols</description>
+    <description Cclass="RTOS">Real-time Operating System</description>
+    <description Cclass="Security">Encryption for secure communication or storage</description>
+    <description Cclass="USB">Universal Serial Bus Stack</description>
+    <description Cclass="Utility">Generic software utility components</description>
+  </taxonomy>
+
+  <apis>
+    <!-- CMSIS Device API -->
+    <api Cclass="Device" Cgroup="IRQ Controller" Capiversion="1.0.0" exclusive="1">
+      <description>Device interrupt controller interface</description>
+      <files>
+        <file category="header" name="CMSIS/Core/Include/a-profile/irq_ctrl.h"/>
+      </files>
+    </api>
+    <!-- CMSIS OS Tick API -->
+    <api Cclass="CMSIS" Cgroup="OS Tick" Capiversion="1.0.1" exclusive="1">
+      <description>RTOS Kernel system tick timer interface</description>
+      <files>
+        <file category="header" name="CMSIS/RTOS2/Include/os_tick.h"/>
+        <file category="doc" name="CMSIS/Documentation/html/RTOS2/group__CMSIS__RTOS__TickAPI.html"/>
+      </files>
+    </api>
+    <!-- CMSIS-RTOS API -->
+    <api Cclass="CMSIS" Cgroup="RTOS2" Capiversion="2.3.0" exclusive="1">
+      <description>CMSIS-RTOS API for Cortex-M, SC000, and SC300</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/RTOS2/group__CMSIS__RTOS.html"/>
+        <file category="header" name="CMSIS/RTOS2/Include/cmsis_os2.h"/>
+      </files>
+    </api>
+    <!-- CMSIS Driver API -->
+    <api Cclass="CMSIS Driver" Cgroup="USART" Capiversion="2.4.0" exclusive="0">
+      <description>USART (Universal Synchronous/Asynchronous Receiver/Transmitter) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__usart__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_USART.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="SPI" Capiversion="2.3.0" exclusive="0">
+      <description>SPI (Serial Peripheral Interface) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__spi__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_SPI.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="SAI" Capiversion="1.2.0" exclusive="0">
+      <description>SAI (Serial Audio Interface) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__sai__interface__gr.html"/>
+        <file category="header" name="CMSIS/Driver/Include/Driver_SAI.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="I2C" Capiversion="2.4.0" exclusive="0">
+      <description>I2C (Inter-Integrated Circuit) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__i2c__interface__gr.html"/>
+        <file category="header" name="CMSIS/Driver/Include/Driver_I2C.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="CAN" Capiversion="1.3.0" exclusive="0">
+      <description>CAN (Controller Area Network) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__can__interface__gr.html"/>
+        <file category="header" name="CMSIS/Driver/Include/Driver_CAN.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="Flash" Capiversion="2.3.0" exclusive="0">
+      <description>NOR Flash Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__flash__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_Flash.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="MCI" Capiversion="2.5.0" exclusive="0">
+      <description>MCI (Memory Card Interface) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__mci__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_MCI.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="NAND" Capiversion="2.4.0" exclusive="0">
+      <description>NAND Flash Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__nand__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_NAND.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="Ethernet" Capiversion="2.3.0" exclusive="0">
+      <description>Ethernet MAC (Media Access Control) and PHY (Physical layer) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__eth__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_ETH_MAC.h" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_ETH_PHY.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="Ethernet MAC" Capiversion="2.3.0" exclusive="0">
+      <description>Ethernet MAC (Media Access Control) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__eth__mac__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_ETH_MAC.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="Ethernet PHY" Capiversion="2.3.0" exclusive="0">
+      <description>Ethernet PHY (Physical layer) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__eth__phy__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_ETH_PHY.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="USB Device" Capiversion="2.3.0" exclusive="0">
+      <description>USB (Universal Serial Bus) Device Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__usbd__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_USBD.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="USB Host" Capiversion="2.4.0" exclusive="0">
+      <description>USB (Universal Serial Bus) Host Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__usbh__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_USBH.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="GPIO" Capiversion="1.0.0" exclusive="0">
+      <description>GPIO (General-Purpose Input/Output) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__gpio__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_GPIO.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="WiFi" Capiversion="1.1.0" exclusive="0">
+      <description>WiFi (Wireless network) Driver API</description>
+      <files>
+        <file category="doc" name="CMSIS/Documentation/html/Driver/group__wifi__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/Include/Driver_WiFi.h" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="VIO" Capiversion="1.0.0" exclusive="1">
+      <description>Virtual I/O abstraction for simple peripherals (i.e. button, LED)</description>
+      <files>
+        <file category="doc"    name="CMSIS/Documentation/html/Driver/group__vio__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/VIO/Include/cmsis_vio.h" />
+        <file category="other"  name="CMSIS/Driver/VIO/cmsis_vio.scvd" />
+      </files>
+    </api>
+    <api Cclass="CMSIS Driver" Cgroup="vStream" Capiversion="1.0.0" exclusive="0">
+      <description>Virtual Streaming interface Driver API</description>
+      <files>
+        <file category="doc"    name="CMSIS/Documentation/html/Driver/group__vstream__interface__gr.html" />
+        <file category="header" name="CMSIS/Driver/vStream/Include/cmsis_vstream.h" />
+      </files>
+    </api>
+  </apis>
+
+  <!-- conditions are dependency rules that can apply to a component or an individual file -->
+  <conditions>
+    <!-- Arm architecture -->
+    <condition id="ARMv6-M Device">
+      <description>Armv6-M architecture based device</description>
+      <accept Dcore="Cortex-M0"/>
+      <accept Dcore="Cortex-M1"/>
+      <accept Dcore="Cortex-M0+"/>
+      <accept Dcore="SC000"/>
+    </condition>
+    <condition id="ARMv7-M Device">
+      <description>Armv7-M architecture based device</description>
+      <accept Dcore="Cortex-M3"/>
+      <accept Dcore="Cortex-M4"/>
+      <accept Dcore="Cortex-M7"/>
+      <accept Dcore="SC300"/>
+    </condition>
+    <condition id="ARMv8-MBL Device">
+      <description>Armv8-M base line architecture based device</description>
+      <accept Dcore="ARMV8MBL"/>
+      <accept Dcore="Cortex-M23"/>
+    </condition>
+    <condition id="ARMv8-MML Device">
+      <description>Armv8-M main line architecture based device</description>
+      <accept Dcore="ARMV8MML"/>
+      <accept Dcore="Cortex-M33"/>
+      <accept Dcore="Cortex-M35P"/>
+      <accept Dcore="Star-MC1"/>
+    </condition>
+    <condition id="ARMv81-MML Device">
+      <description>Armv8.1-M main line architecture based device</description>
+      <accept Dcore="ARMV81MML"/>
+      <accept Dcore="Cortex-M52"/>
+      <accept Dcore="Cortex-M55"/>
+      <accept Dcore="Cortex-M85"/>
+      <accept Dcore="Star-MC3"/>
+    </condition>
+    <condition id="ARMv8-M Device">
+      <description>Armv8-M architecture based device</description>
+      <accept condition="ARMv8-MBL Device"/>
+      <accept condition="ARMv8-MML Device"/>
+      <accept condition="ARMv81-MML Device"/>
+    </condition>
+    <condition id="ARMv6_7_8-M Device">
+      <description>Armv6_7_8-M architecture based device</description>
+      <accept condition="ARMv6-M Device"/>
+      <accept condition="ARMv7-M Device"/>
+      <accept condition="ARMv8-M Device"/>
+    </condition>
+    <condition id="ARMv7-A Device">
+      <description>Armv7-A architecture based device</description>
+      <accept Dcore="Cortex-A5"/>
+      <accept Dcore="Cortex-A7"/>
+      <accept Dcore="Cortex-A9"/>
+    </condition>
+    <condition id="ARMv8-A Device">
+      <description>Armv8-A architecture based device</description>
+      <accept Dcore="Cortex-A35"/>
+      <accept Dcore="Cortex-A53"/>
+      <accept Dcore="Cortex-A55"/>
+      <accept Dcore="Cortex-A57"/>
+    </condition>
+    <condition id="ARMv7_8-A Device">
+      <description>Armv7-A and Armv8-A architecture based device</description>
+      <accept condition="ARMv7-A Device"/>
+      <accept condition="ARMv8-A Device"/>
+    </condition>
+    <condition id="ARMv7-R Device">
+      <description>Armv7-R architecture based device</description>
+      <accept Dcore="Cortex-R4"/>
+      <accept Dcore="Cortex-R5"/>
+      <accept Dcore="Cortex-R7"/>
+      <accept Dcore="Cortex-R8"/>
+    </condition>
+
+    <condition id="TrustZone">
+      <description>TrustZone</description>
+      <require Dtz="TZ"/>
+      <deny Dsecure="TZ-disabled"/>
+    </condition>
+    <condition id="TZ Secure">
+      <description>TrustZone (Secure)</description>
+      <require Dtz="TZ"/>
+      <accept Dsecure="Secure"/>
+      <accept Dsecure="Secure-only"/>
+    </condition>
+
+    <!-- OS Tick -->
+    <condition id="OS Tick SysTick">
+      <description>Components required for OS Tick SysTick Timer</description>
+      <require condition="ARMv6_7_8-M Device"/>
+    </condition>
+
+    <condition id="OS Tick PTIM">
+      <description>Components required for OS Tick Private Timer</description>
+      <accept Dcore="Cortex-A5"/>
+      <accept Dcore="Cortex-A9"/>
+      <require Cclass="Device" Cgroup="IRQ Controller"/>
+    </condition>
+
+    <condition id="OS Tick GTIM">
+      <description>Components required for OS Tick Generic Physical Timer</description>
+      <accept Dcore="Cortex-A7"/>
+      <require Cclass="Device" Cgroup="IRQ Controller"/>
+    </condition>
+
+  </conditions>
+
+  <components>
+    <!-- CMSIS-Core component -->
+    <component Cclass="CMSIS" Cgroup="CORE" Cversion="6.4.0"  condition="ARMv6_7_8-M Device" >
+      <description>CMSIS-CORE for Cortex-M, SC000, SC300, Star-MC, ARMv8-M, ARMv8.1-M</description>
+      <files>
+        <!-- CPU independent -->
+        <file category="doc"     name="CMSIS/Documentation/html/Core/index.html"/>
+        <file category="include" name="CMSIS/Core/Include/"/>
+        <file category="header"  name="CMSIS/Core/Include/tz_context.h" condition="TrustZone"/>
+        <!-- Code template -->
+        <file category="sourceC" attr="template" condition="TZ Secure" name="CMSIS/Core/Template/ARMv8-M/main_s.c"     version="1.1.1" select="Secure mode 'main' module for ARMv8-M"/>
+        <file category="sourceC" attr="template" condition="TZ Secure" name="CMSIS/Core/Template/ARMv8-M/tz_context.c" version="1.1.1" select="RTOS Context Management (TrustZone for ARMv8-M)" />
+      </files>
+    </component>
+
+    <component Cclass="CMSIS" Cgroup="CORE" Cversion="6.4.0"  condition="ARMv7_8-A Device" >
+      <description>CMSIS-CORE for Cortex-A</description>
+      <files>
+        <!-- CPU independent -->
+        <file category="doc"     name="CMSIS/Documentation/html/Core_A/index.html"/>
+        <file category="include" name="CMSIS/Core/Include/"/>
+      </files>
+    </component>
+
+    <component Cclass="CMSIS" Cgroup="CORE" Cversion="6.4.0"  condition="ARMv7-R Device" >
+      <description>CMSIS-CORE for Cortex-R</description>
+      <files>
+        <!-- CPU independent -->
+<!--        <file category="doc"     name="CMSIS/Documentation/html/Core_R/index.html"/> -->
+        <file category="include" name="CMSIS/Core/Include/"/>
+      </files>
+    </component>
+
+    <!-- IRQ Controller -->
+    <component Cclass="Device" Cgroup="IRQ Controller" Csub="GIC" Capiversion="1.0.0" Cversion="1.2.0" condition="ARMv7-A Device">
+      <description>IRQ Controller implementation using GIC</description>
+      <files>
+        <file category="sourceC" name="CMSIS/Core/Source/irq_ctrl_gic.c"/>
+      </files>
+    </component>
+
+    <!-- OS Tick -->
+    <component Cclass="CMSIS" Cgroup="OS Tick" Csub="SysTick" Capiversion="1.0.1" Cversion="1.0.5" condition="OS Tick SysTick">
+      <description>OS Tick implementation using Cortex-M SysTick Timer</description>
+      <files>
+        <file category="sourceC" name="CMSIS/RTOS2/Source/os_systick.c"/>
+      </files>
+    </component>
+
+    <component Cclass="CMSIS" Cgroup="OS Tick" Csub="Private Timer" Capiversion="1.0.1" Cversion="1.0.2" condition="OS Tick PTIM">
+      <description>OS Tick implementation using Private Timer</description>
+      <files>
+        <file category="sourceC" name="CMSIS/RTOS2/Source/os_tick_ptim.c"/>
+      </files>
+    </component>
+
+    <component Cclass="CMSIS" Cgroup="OS Tick" Csub="Generic Physical Timer" Capiversion="1.0.1" Cversion="1.0.1" condition="OS Tick GTIM">
+      <description>OS Tick implementation using Generic Physical Timer</description>
+      <files>
+        <file category="sourceC" name="CMSIS/RTOS2/Source/os_tick_gtim.c"/>
+      </files>
+    </component>
+
+    <!-- CMSIS-Driver Custom components -->
+    <component Cclass="CMSIS Driver" Cgroup="USART" Csub="Custom" Cversion="1.0.0" Capiversion="2.4.0" custom="1">
+      <description>Access to #include Driver_USART.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_USART.c" select="USART Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="SPI" Csub="Custom" Cversion="1.0.0" Capiversion="2.3.0" custom="1">
+      <description>Access to #include Driver_SPI.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_SPI.c" select="SPI Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="SAI" Csub="Custom" Cversion="1.0.0" Capiversion="1.2.0" custom="1">
+      <description>Access to #include Driver_SAI.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_SAI.c" select="SAI Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="I2C" Csub="Custom" Cversion="1.0.0" Capiversion="2.4.0" custom="1">
+      <description>Access to #include Driver_I2C.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_I2C.c" select="I2C Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="CAN" Csub="Custom" Cversion="1.0.0" Capiversion="1.3.0" custom="1">
+      <description>Access to #include Driver_CAN.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_CAN.c" select="CAN Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="Flash" Csub="Custom" Cversion="1.0.0" Capiversion="2.3.0" custom="1">
+      <description>Access to #include Driver_Flash.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_Flash.c" select="Flash Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="MCI" Csub="Custom" Cversion="1.0.0" Capiversion="2.5.0" custom="1">
+      <description>Access to #include Driver_MCI.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_MCI.c" select="MCI Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="NAND" Csub="Custom" Cversion="1.0.0" Capiversion="2.4.0" custom="1">
+      <description>Access to #include Driver_NAND.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_NAND.c" select="NAND Flash Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="Ethernet" Csub="Custom" Cversion="1.0.0" Capiversion="2.3.0" custom="1">
+      <description>Access to #include Driver_ETH_PHY/MAC.h files and code templates for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_ETH_PHY.c" select="Ethernet PHY and MAC Driver"/>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_ETH_MAC.c" select="Ethernet PHY and MAC Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="Ethernet MAC" Csub="Custom" Cversion="1.0.0" Capiversion="2.3.0" custom="1">
+      <description>Access to #include Driver_ETH_MAC.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_ETH_MAC.c" select="Ethernet MAC Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="Ethernet PHY" Csub="Custom" Cversion="1.0.0" Capiversion="2.3.0" custom="1">
+      <description>Access to #include Driver_ETH_PHY.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_ETH_PHY.c" select="Ethernet PHY Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="USB Device" Csub="Custom" Cversion="1.0.0" Capiversion="2.3.0" custom="1">
+      <description>Access to #include Driver_USBD.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_USBD.c" select="USB Device Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="USB Host" Csub="Custom" Cversion="1.0.0" Capiversion="2.4.0" custom="1">
+      <description>Access to #include Driver_USBH.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_USBH.c" select="USB Host Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="GPIO" Csub="Custom" Cversion="1.0.0" Capiversion="1.0.0" custom="1">
+      <description>Access to #include Driver_GPIO.h file and code template for custom implementation</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_GPIO.c" select="GPIO Driver"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="WiFi" Csub="Custom" Cversion="1.0.0" Capiversion="1.1.0" custom="1">
+      <description>Access to #include Driver_WiFi.h file</description>
+      <files>
+        <file category="sourceC" attr="template" name="CMSIS/Driver/DriverTemplates/Driver_WiFi.c" select="WiFi Driver"/>
+      </files>
+    </component>
+
+    <!-- VIO components -->
+    <component Cclass="CMSIS Driver" Cgroup="VIO" Csub="Custom" Cversion="1.0.0" Capiversion="1.0.0" custom="1">
+      <description>Virtual I/O custom implementation template</description>
+      <files>
+        <file category="sourceC" name="CMSIS/Driver/VIO/Source/vio.c" attr="template" select="Virtual I/O"/>
+      </files>
+    </component>
+    <component Cclass="CMSIS Driver" Cgroup="VIO" Csub="Virtual" Cversion="1.0.0" Capiversion="1.0.0">
+      <description>Virtual I/O implementation using memory only</description>
+      <files>
+        <file category="sourceC" name="CMSIS/Driver/VIO/Source/vio_memory.c"/>
+      </files>
+    </component>
+
+    <!-- Virtual Streaming custom component -->
+    <component Cclass="CMSIS Driver" Cgroup="vStream" Csub="Custom" Cversion="1.0.0" Capiversion="1.0.0" custom="1">
+      <description>Virtual Streaming interface Driver custom implementation template</description>
+      <files>
+        <file category="sourceC" name="CMSIS/Driver/vStream/Template/vstream.c" attr="template" select="vStream Driver"/>
+      </files>
+    </component>
+
+  </components>
+
+</package>
