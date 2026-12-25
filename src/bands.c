@@ -64,13 +64,13 @@ const char *band_mode_name(uint8_t mode)
 uint32_t band_default_freq(uint8_t index)
 {
     if (index >= BAND_COUNT) return BANDS[BAND_COUNT - 1U].start_khz;
-    if (BANDS[index].mode == BAND_MODE_FM) return 104800U;
-    if (BANDS[index].mode == BAND_MODE_AIR) return 121500U;
+    if (BANDS[index].mode == BAND_MODE_FM) return 10480000U;
+    if (BANDS[index].mode == BAND_MODE_AIR) return 12150000U;
     if (BANDS[index].mode == BAND_MODE_NFM) {
-        if (BANDS[index].start_khz == 144000U) return 145500U;
-        return 156800U;
+        if (BANDS[index].start_khz == 144000U) return 14550000U;
+        return 15680000U;
     }
-    return BANDS[index].start_khz;
+    return BANDS[index].start_khz * 100U;
 }
 
 uint8_t bands_default_index(void)

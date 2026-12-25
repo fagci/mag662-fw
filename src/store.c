@@ -1,16 +1,21 @@
 #include "store.h"
 #include "driver/eeprom.h"
 
-#define STORE_MAGIC      0x4D473632UL /* "MG62" */
-#define STORE_OFF_MAGIC  0U
-#define STORE_OFF_GLOBAL 4U
-#define STORE_OFF_BANDS  0x20U
-#define STORE_SAVE_MS    500U
+#define STORE_MAGIC      0x4D473633UL /* "MG63" */
+#define STORE_MAGIC_OLD  0x4D473632UL /* "MG62" */
+#define STORE_OFF_MAGIC      0U
+#define STORE_OFF_GLOBAL     4U
+#define STORE_OFF_FREE       8U
+#define STORE_OFF_FREE_FREQ  12U
+#define STORE_OFF_BANDS      0x20U
+#define STORE_OFF_PRESETS    0x100U
+#define STORE_SAVE_MS        500U
 
 RadioState g_radio;
 
 static bool dirty_magic;
 static bool dirty_global;
+static bool dirty_free;
 static uint32_t dirty_band_mask;
 static uint32_t dirty_since;
 
@@ -46,11 +51,22 @@ static void unpack_global(uint32_t v)
     g_radio.contrast = (uint8_t)((v >> 25) & 0x0FU);
 }
 
+static uint32_t pack_free(void)
+{
+    uint32_t v = g_radio.free_mode ? 1UL : 0UL;
+    v |= ((uint32_t)(g_radio.free_mod & 0x0FU)) << 1;
+    v |= ((uint32_t)(g_radio.free_step & 0x0FU)) << 5;
+    if (g_radio.free_input) v |= (1UL << 9);
+    return v;
+}
+
 void state_init(void)
 {
     uint8_t count = bands_count();
-    bool valid = (eeprom_read32(STORE_OFF_MAGIC) == STORE_MAGIC);
-    g_radio.band = bands_default_index(); /* FM by default */
+    uint32_t magic = eeprom_read32(STORE_OFF_MAGIC);
+    bool valid = (magic == STORE_MAGIC);
+    bool old = (magic == STORE_MAGIC_OLD);
+    g_radio.band = bands_default_index();
     g_radio.volume = 65U;
     g_radio.step_fine = false;
     g_radio.muted = false;
@@ -61,20 +77,53 @@ void state_init(void)
     g_radio.softmute_on = false;
     g_radio.nb_on = false;
     g_radio.contrast = 0U;
-    if (valid) {
+    g_radio.free_mode = false;
+    g_radio.free_input = false;
+    g_radio.free_mod = 0U;
+    g_radio.free_step = 3U;
+    g_radio.free_freq = 10480000U;
+    if (valid || old) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
         if (g_radio.band >= count) g_radio.band = bands_default_index();
         if (g_radio.volume > 100U) g_radio.volume = 65U;
     }
     for (uint8_t i = 0U; i < count; i++) {
         const Band *b = band_at(i);
-        uint32_t f = valid ? eeprom_read32(STORE_OFF_BANDS + (uint32_t)i * 4U) : 0U;
-        if (f < b->start_khz || f > b->end_khz) f = band_default_freq(i);
+        uint32_t f = (valid || old) ? eeprom_read32(STORE_OFF_BANDS + (uint32_t)i * 4U) : 0U;
+        if (old && f != 0U) f *= 100U;
+        if (f < b->start_khz * 100U || f > b->end_khz * 100U) f = band_default_freq(i);
         g_radio.band_freq[i] = f;
     }
-    g_radio.freq = g_radio.band_freq[g_radio.band];
+    if (valid) {
+        uint32_t fw = eeprom_read32(STORE_OFF_FREE);
+        g_radio.free_mode = (fw & 1U) != 0U;
+        g_radio.free_mod = (uint8_t)((fw >> 1) & 0x0FU);
+        g_radio.free_step = (uint8_t)((fw >> 5) & 0x0FU);
+        g_radio.free_input = ((fw >> 9) & 1U) != 0U;
+        if (g_radio.free_mod >= 10U) g_radio.free_mod = 0U;
+        if (g_radio.free_step >= 12U) g_radio.free_step = 3U;
+        uint32_t ff = eeprom_read32(STORE_OFF_FREE_FREQ);
+        if (ff != 0U) g_radio.free_freq = ff;
+    }
+    if (old) {
+        /* migrate kHz -> 10 Hz units */
+        for (uint8_t i = 0U; i < count; i++)
+            eeprom_write32(STORE_OFF_BANDS + (uint32_t)i * 4U, g_radio.band_freq[i]);
+        for (uint8_t s = 0U; s < PRESET_SLOTS; s++) {
+            uint32_t off = STORE_OFF_PRESETS + (uint32_t)s * 8U;
+            uint32_t w0 = eeprom_read32(off);
+            if (w0 != 0U) eeprom_write32(off, w0 * 100U);
+        }
+        eeprom_write32(STORE_OFF_GLOBAL, pack_global());
+        eeprom_write32(STORE_OFF_FREE, pack_free());
+        eeprom_write32(STORE_OFF_FREE_FREQ, g_radio.free_freq);
+        eeprom_write32(STORE_OFF_MAGIC, STORE_MAGIC);
+        valid = true;
+    }
+    g_radio.freq = g_radio.free_mode ? g_radio.free_freq : g_radio.band_freq[g_radio.band];
     dirty_magic = !valid;
     dirty_global = !valid;
+    dirty_free = !valid;
     dirty_band_mask = 0U;
     dirty_since = 0U;
 }
@@ -82,6 +131,7 @@ void state_init(void)
 void state_mark_global(uint32_t now_ms)
 {
     dirty_global = true;
+    dirty_free = true;
     dirty_since = now_ms;
 }
 
@@ -93,7 +143,7 @@ void state_mark_band(uint8_t band, uint32_t now_ms)
 
 void state_poll(uint32_t now_ms)
 {
-    if (!dirty_magic && !dirty_global && dirty_band_mask == 0U) return;
+    if (!dirty_magic && !dirty_global && !dirty_free && dirty_band_mask == 0U) return;
     if ((now_ms - dirty_since) < STORE_SAVE_MS) return;
     if (dirty_magic) {
         eeprom_write32(STORE_OFF_MAGIC, STORE_MAGIC);
@@ -102,6 +152,11 @@ void state_poll(uint32_t now_ms)
     if (dirty_global) {
         eeprom_write32(STORE_OFF_GLOBAL, pack_global());
         dirty_global = false;
+    }
+    if (dirty_free) {
+        eeprom_write32(STORE_OFF_FREE, pack_free());
+        eeprom_write32(STORE_OFF_FREE_FREQ, g_radio.free_freq);
+        dirty_free = false;
     }
     uint32_t mask = dirty_band_mask;
     for (uint8_t i = 0U; i < BANDS_MAX; i++) {
@@ -113,9 +168,8 @@ void state_poll(uint32_t now_ms)
     dirty_since = now_ms;
 }
 
-#define STORE_OFF_PRESETS 0x100U
-
-bool store_preset_get(uint8_t slot, uint32_t *freq, uint8_t *band, uint8_t *bw, bool *sam, uint8_t *alt)
+bool store_preset_get(uint8_t slot, uint32_t *freq, uint8_t *band, uint8_t *bw, bool *sam, uint8_t *alt,
+                      bool *free_mode, bool *free_input, uint8_t *free_mod, uint8_t *free_step)
 {
     if (slot >= PRESET_SLOTS) return false;
     uint32_t off = STORE_OFF_PRESETS + (uint32_t)slot * 8U;
@@ -127,10 +181,15 @@ bool store_preset_get(uint8_t slot, uint32_t *freq, uint8_t *band, uint8_t *bw, 
     if (bw) *bw = (uint8_t)((w1 >> 5) & 0x0FU);
     if (sam) *sam = ((w1 >> 9) & 1U) != 0U;
     if (alt) *alt = (uint8_t)((w1 >> 10) & 3U);
+    if (free_mode) *free_mode = ((w1 >> 20) & 1U) != 0U;
+    if (free_input) *free_input = ((w1 >> 21) & 1U) != 0U;
+    if (free_mod) *free_mod = (uint8_t)((w1 >> 12) & 0x0FU);
+    if (free_step) *free_step = (uint8_t)((w1 >> 16) & 0x0FU);
     return true;
 }
 
-void store_preset_set(uint8_t slot, uint32_t freq, uint8_t band, uint8_t bw, bool sam, uint8_t alt)
+void store_preset_set(uint8_t slot, uint32_t freq, uint8_t band, uint8_t bw, bool sam, uint8_t alt,
+                      bool free_mode, bool free_input, uint8_t free_mod, uint8_t free_step)
 {
     if (slot >= PRESET_SLOTS) return;
     uint32_t off = STORE_OFF_PRESETS + (uint32_t)slot * 8U;
@@ -138,6 +197,10 @@ void store_preset_set(uint8_t slot, uint32_t freq, uint8_t band, uint8_t bw, boo
     w1 |= ((uint32_t)(bw & 0x0FU)) << 5;
     if (sam) w1 |= (1UL << 9);
     w1 |= ((uint32_t)(alt & 3U)) << 10;
+    w1 |= ((uint32_t)(free_mod & 0x0FU)) << 12;
+    w1 |= ((uint32_t)(free_step & 0x0FU)) << 16;
+    if (free_mode) w1 |= (1UL << 20);
+    if (free_input) w1 |= (1UL << 21);
     eeprom_write32(off, freq);
     eeprom_write32(off + 4U, w1);
 }

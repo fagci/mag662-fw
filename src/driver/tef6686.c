@@ -188,6 +188,8 @@ static bool s_variant_known;
 static uint8_t s_variant;
 static bool s_sam;
 static bool s_air_nfm;
+static bool s_fm_khz_known;
+static uint8_t s_fm_khz;
 static uint8_t s_volume = 65U;
 static bool s_muted;
 static bool s_patch_ssb;
@@ -366,6 +368,7 @@ static bool tef_init_variant(uint8_t variant)
     tef_filters_reset();
     s_sam = false;
     s_air_nfm = false;
+    s_fm_khz_known = false;
     tef6686_bus_init();
     tef_delay_ms(50U);
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
@@ -496,28 +499,36 @@ bool tef6686_set_ref_clock(uint32_t hz)
     return true;
 }
 
-bool tef6686_tune_fm(uint32_t khz)
+bool tef6686_tune_fm(uint32_t freq10)
 {
     if (!ensure_variant(TEF_VARIANT_NORMAL)) return false;
-    uint16_t p[2] = { 1U, (uint16_t)(khz / 10U) };
+    uint32_t base = freq10 / 1000U;
+    uint8_t khz = (uint8_t)((freq10 % 1000U) / 100U);
+    if (!s_fm_khz_known || s_fm_khz != khz) {
+        if (!tef6686_write_memory(0x1D8EU, khz)) return false;
+        s_fm_khz = khz;
+        s_fm_khz_known = true;
+    }
+    uint16_t p[2] = { 1U, (uint16_t)base };
     return tef6686_set_cmd(TEF_MOD_FM, 1U, p, 2U);
 }
 
-bool tef6686_tune_am(uint32_t khz)
+bool tef6686_tune_am(uint32_t freq10)
 {
     if (!ensure_variant(TEF_VARIANT_NORMAL)) return false;
+    uint32_t khz = (freq10 + 50U) / 100U;
     uint16_t p[2] = { 1U, (uint16_t)khz };
     return tef6686_set_cmd(TEF_MOD_AM, 1U, p, 2U);
 }
 
-bool tef6686_tune_am_sam(uint32_t khz)
+bool tef6686_tune_am_sam(uint32_t freq10)
 {
     if (!ensure_variant(TEF_VARIANT_SSB)) return false;
     if (!s_sam) {
         if (!tef6686_write_memory(0x0803U, 1U)) return false;
         s_sam = true;
     }
-    int32_t station_hz = (int32_t)khz * 1000;
+    int32_t station_hz = (int32_t)(freq10 * 10U);
     int32_t tuned = (station_hz - 500 + 500) / 1000 * 1000;
     int32_t shift_hz = tuned + 500 - station_hz;
     int32_t shift = shift_hz * 65536 / 40612;
@@ -527,21 +538,20 @@ bool tef6686_tune_am_sam(uint32_t khz)
     return tef6686_set_cmd(TEF_MOD_AM, 1U, ptune, 2U);
 }
 
-bool tef6686_tune_ssb_mode(uint32_t khz, uint8_t mode)
+bool tef6686_tune_ssb_mode(uint32_t freq10, uint8_t mode)
 {
     if (!ensure_variant(TEF_VARIANT_SSB)) return false;
     if (s_sam) {
         if (!tef6686_write_memory(0x0803U, 0U)) return false;
         s_sam = false;
-    s_air_nfm = false;
     }
-    int32_t station = (int32_t)khz * 1000;
+    int32_t station = (int32_t)(freq10 * 10U);
     bool usb = true;
-    if (mode == 0U) usb = false;               /* LSB */
-    else if (mode == 1U) usb = true;           /* USB */
-    else if (mode == 2U) { station -= 700; usb = true; }  /* CW pitch 700 Hz */
-    else if (mode == 3U) { station -= 1085; usb = true; } /* RTTY mark 1000+85 Hz */
-    else if (mode == 4U) { station -= 1000; usb = true; } /* PSK31 1000 Hz */
+    if (mode == 0U) usb = false;
+    else if (mode == 1U) usb = true;
+    else if (mode == 2U) { station -= 700; usb = true; }
+    else if (mode == 3U) { station -= 1085; usb = true; }
+    else if (mode == 4U) { station -= 1000; usb = true; }
     int32_t half = 500;
     int32_t tuned;
     if (usb) tuned = (station + 3000 - half) / 1000 * 1000;
@@ -561,26 +571,24 @@ bool tef6686_tune_ssb(uint32_t khz, bool usb)
     return tef6686_tune_ssb_mode(khz, usb ? 1U : 0U);
 }
 
-bool tef6686_tune_nfm(uint32_t khz)
+bool tef6686_tune_nfm(uint32_t freq10)
 {
     if (!ensure_air_nfm(true)) return false;
-    uint32_t fine = (khz % 10U) * 10U;
+    uint32_t fine = (freq10 % 1000U) / 10U;
     uint16_t ps1[2] = { 5U, (uint16_t)(16384U + fine) };
     if (!tef6686_set_cmd(TEF_MOD_AM, 1U, ps1, 2U)) return false;
     uint16_t ps2[2] = { 5U, 16384U };
     if (!tef6686_set_cmd(TEF_MOD_AM, 1U, ps2, 2U)) return false;
-    uint16_t pt[2] = { 1U, (uint16_t)(khz / 10U) };
+    uint16_t pt[2] = { 1U, (uint16_t)(freq10 / 1000U) };
     return tef6686_set_cmd(TEF_MOD_AM, 1U, pt, 2U);
 }
 
-bool tef6686_tune_air(uint32_t khz)
+bool tef6686_tune_air(uint32_t freq10)
 {
     if (!ensure_air_nfm(false)) return false;
-    uint32_t part = khz % 25U;
-    uint32_t rest = (part == 8U) ? 83U : (part == 17U) ? 167U : part * 10U;
-    uint32_t total = (khz - part) * 10U + rest;
-    if (!tef6686_write_memory(0x07FAU, (uint16_t)(total % 100U))) return false;
-    uint16_t p[2] = { 1U, (uint16_t)(total / 100U) };
+    uint32_t total100 = freq10 / 10U;
+    if (!tef6686_write_memory(0x07FAU, (uint16_t)(total100 % 100U))) return false;
+    uint16_t p[2] = { 1U, (uint16_t)(total100 / 100U) };
     return tef6686_set_cmd(TEF_MOD_AM, 1U, p, 2U);
 }
 
@@ -598,7 +606,7 @@ bool tef6686_set_bandwidth_am(uint8_t mode, uint16_t bw)
 
 bool tef6686_set_frequency_khz(uint32_t khz)
 {
-    return tef6686_tune_fm(khz);
+    return tef6686_tune_fm(khz * 100U);
 }
 
 bool tef6686_get_quality(uint16_t q[7])

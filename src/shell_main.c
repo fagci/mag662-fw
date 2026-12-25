@@ -1047,6 +1047,67 @@ static const int8_t enc_table[16] = {
     0, 1, -1, 0
 };
 
+enum { FREE_MOD_AM=0, FREE_MOD_LSB, FREE_MOD_USB, FREE_MOD_FM, FREE_MOD_AIR, FREE_MOD_NFM, FREE_MOD_SAM, FREE_MOD_CW, FREE_MOD_RTTY, FREE_MOD_PSK, FREE_MOD_COUNT };
+static const char *const FREE_MOD_NAMES[FREE_MOD_COUNT] = { "AM","LSB","USB","FM","AIR","NFM","SAM","CW","RTTY","PSK" };
+static const uint32_t FREE_STEPS[12] = { 5U,10U,50U,100U,500U,900U,1000U,1250U,2500U,5000U,10000U,50000U };
+static const char *const FREE_STEP_NAMES[12] = { "50Hz","100Hz","500Hz","1k","5k","9k","10k","12.5k","25k","50k","100k","500k" };
+static uint8_t ui_free_mod(void) { return (g_radio.free_mod < FREE_MOD_COUNT) ? g_radio.free_mod : 0U; }
+static uint8_t ui_free_step(void) { return (g_radio.free_step < 12U) ? g_radio.free_step : 3U; }
+static void ui_free_bounds(uint8_t mod, uint32_t *mn, uint32_t *mx)
+{
+    if (mod == FREE_MOD_FM) { *mn = 4600000U; *mx = 32710000U; }
+    else if (mod == FREE_MOD_AIR || mod == FREE_MOD_NFM) { *mn = 10800000U; *mx = 32710000U; }
+    else { *mn = 15000U; *mx = 3000000U; }
+}
+static uint32_t ui_free_default(uint8_t mod)
+{
+    switch (mod) {
+    case FREE_MOD_AM: return 590000U;
+    case FREE_MOD_LSB: return 710000U;
+    case FREE_MOD_USB: return 1410000U;
+    case FREE_MOD_FM: return 10480000U;
+    case FREE_MOD_AIR: return 12150000U;
+    case FREE_MOD_NFM: return 14550000U;
+    case FREE_MOD_SAM: return 590000U;
+    case FREE_MOD_CW: return 700000U;
+    case FREE_MOD_RTTY: case FREE_MOD_PSK: return 1400000U;
+    default: return 590000U;
+    }
+}
+static bool ui_fm_mode(void)
+{
+    if (g_radio.free_mode) return ui_free_mod() == FREE_MOD_FM;
+    return band_at(g_radio.band)->mode == BAND_MODE_FM;
+}
+static BandMode ui_scan_mode(void)
+{
+    if (g_radio.free_mode) {
+        switch (ui_free_mod()) {
+        case FREE_MOD_FM: return BAND_MODE_FM;
+        case FREE_MOD_AIR: return BAND_MODE_AIR;
+        case FREE_MOD_NFM: return BAND_MODE_NFM;
+        case FREE_MOD_LSB: return BAND_MODE_LSB;
+        case FREE_MOD_USB: return BAND_MODE_USB;
+        default: return BAND_MODE_AM;
+        }
+    }
+    return band_at(g_radio.band)->mode;
+}
+static uint8_t ui_disp_style(void)
+{
+    if (g_radio.free_input) return 0U;
+    if (g_radio.free_mode) {
+        uint8_t m = ui_free_mod();
+        if (m == FREE_MOD_FM) return 1U;
+        if (m == FREE_MOD_AIR || m == FREE_MOD_NFM) return 2U;
+        return 0U;
+    }
+    uint8_t m = band_at(g_radio.band)->mode;
+    if (m == BAND_MODE_FM) return 1U;
+    if (m == BAND_MODE_AIR || m == BAND_MODE_NFM) return 2U;
+    return 0U;
+}
+
 typedef struct { uint8_t mode; uint16_t bw; const char *label; uint8_t own; } UiFmBw;
 static const UiFmBw FM_BW[] = {
     { 1U, 3110U, "Auto", 0U },
@@ -1071,19 +1132,18 @@ static const UiAmBw AM_BW[] = {
 };
 #define AM_BW_COUNT ((uint8_t)(sizeof(AM_BW) / sizeof(AM_BW[0])))
 
-static uint8_t ui_bw_count(uint8_t mode)
+static uint8_t ui_bw_count(void)
 {
-    return (mode == BAND_MODE_FM) ? FM_BW_COUNT : AM_BW_COUNT;
+    return ui_fm_mode() ? FM_BW_COUNT : AM_BW_COUNT;
 }
 static void ui_bw_clamp(void)
 {
-    uint8_t n = ui_bw_count(band_at(g_radio.band)->mode);
+    uint8_t n = ui_bw_count();
     if (g_radio.bw_idx >= n) g_radio.bw_idx = (uint8_t)(n - 1U);
 }
 static void ui_apply_bandwidth(void)
 {
-    const Band *b = band_at(g_radio.band);
-    if (b->mode == BAND_MODE_FM) {
+    if (ui_fm_mode()) {
         uint8_t i = (g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U;
         if (FM_BW[i].own) (void)tef6686_set_fm_own_filter(FM_BW[i].bw);
         else (void)tef6686_set_bandwidth_fm(FM_BW[i].mode, FM_BW[i].bw);
@@ -1094,14 +1154,28 @@ static void ui_apply_bandwidth(void)
 }
 static const char *ui_bw_label(void)
 {
-    const Band *b = band_at(g_radio.band);
-    if (b->mode == BAND_MODE_FM)
+    if (ui_fm_mode())
         return FM_BW[(g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U].label;
     return AM_BW[(g_radio.bw_idx < AM_BW_COUNT) ? g_radio.bw_idx : 0U].label;
 }
 
 static bool ui_apply_tune(void)
 {
+    if (g_radio.free_mode) {
+        switch (ui_free_mod()) {
+        case FREE_MOD_AM: return tef6686_tune_am(g_radio.freq);
+        case FREE_MOD_LSB: return tef6686_tune_ssb_mode(g_radio.freq, 0U);
+        case FREE_MOD_USB: return tef6686_tune_ssb_mode(g_radio.freq, 1U);
+        case FREE_MOD_FM: return tef6686_tune_fm(g_radio.freq);
+        case FREE_MOD_AIR: return tef6686_tune_air(g_radio.freq);
+        case FREE_MOD_NFM: return tef6686_tune_nfm(g_radio.freq);
+        case FREE_MOD_SAM: return tef6686_tune_am_sam(g_radio.freq);
+        case FREE_MOD_CW: return tef6686_tune_ssb_mode(g_radio.freq, 2U);
+        case FREE_MOD_RTTY: return tef6686_tune_ssb_mode(g_radio.freq, 3U);
+        case FREE_MOD_PSK: return tef6686_tune_ssb_mode(g_radio.freq, 4U);
+        default: return false;
+        }
+    }
     const Band *b = band_at(g_radio.band);
     if (b->mode == BAND_MODE_FM) return tef6686_tune_fm(g_radio.freq);
     if (b->mode == BAND_MODE_AIR) return tef6686_tune_air(g_radio.freq);
@@ -1132,13 +1206,14 @@ static bool ui_apply_all(void)
     return ok;
 }
 
-static uint32_t ui_step_khz(void)
+static uint32_t ui_step10(void)
 {
+    if (g_radio.free_mode) return FREE_STEPS[ui_free_step()];
     const Band *b = band_at(g_radio.band);
-    uint32_t s = b->step_khz;
+    uint32_t s = b->step_khz * 100U;
     if (g_radio.step_fine) {
-        if (s >= 100U) s /= 10U;
-        else if (s > 1U) s = 1U;
+        if (s >= 10000U) s /= 10U;
+        else if (s > 100U) s = 100U;
     }
     if (s == 0U) s = 1U;
     return s;
@@ -1152,48 +1227,83 @@ static void ui_u32_str(uint32_t v, char *out)
     for (uint8_t i = 0U; i < n; i++) out[i] = tmp[n - 1U - i];
     out[n] = '\0';
 }
+static void ui_append(char *out, char c)
+{
+    uint8_t n = 0U;
+    while (out[n] != '\0') n++;
+    out[n] = c;
+    out[n + 1U] = '\0';
+}
 static void ui_step_label(char *out)
 {
-    uint32_t s = ui_step_khz();
-    if (s >= 1000U) {
+    out[0] = '\0';
+    if (g_radio.free_mode) {
+        const char *lbl = FREE_STEP_NAMES[ui_free_step()];
+        uint8_t n = 0U;
+        while (lbl[n] != '\0') { out[n] = lbl[n]; n++; }
+        out[n] = '\0';
+        return;
+    }
+    uint32_t hz = ui_step10() * 10U;
+    if (hz >= 1000U) {
+        uint32_t khz = hz / 1000U;
+        uint32_t rem = hz % 1000U;
         char tmp[8];
-        ui_u32_str(s / 1000U, tmp);
+        ui_u32_str(khz, tmp);
         uint8_t n = 0U;
         while (tmp[n] != '\0') { out[n] = tmp[n]; n++; }
+        if (rem != 0U) {
+            out[n++] = '.';
+            out[n++] = (char)('0' + (rem / 100U) % 10U);
+        }
         out[n++] = 'k';
         out[n] = '\0';
     } else {
-        ui_u32_str(s, out);
+        ui_u32_str(hz, out);
+        ui_append(out, 'H');
+        ui_append(out, 'z');
     }
 }
-static void ui_fmt_freq(uint32_t khz, uint8_t mode, char *out)
+static void ui_fmt_freq(uint32_t freq10, uint8_t style, char *out)
 {
-    if (mode == BAND_MODE_FM) {
-        uint32_t mhz = khz / 1000U;
-        uint32_t frac = (khz % 1000U) / 10U;
-        out[0] = (char)('0' + (mhz / 100U) % 10U);
-        out[1] = (char)('0' + (mhz / 10U) % 10U);
-        out[2] = (char)('0' + mhz % 10U);
-        out[3] = '.';
-        out[4] = (char)('0' + (frac / 10U) % 10U);
-        out[5] = (char)('0' + frac % 10U);
-        out[6] = '\0';
-    } else if (mode == BAND_MODE_AIR || mode == BAND_MODE_NFM) {
-        uint32_t mhz = khz / 1000U;
-        uint32_t frac = khz % 1000U;
-        out[0] = (char)('0' + (mhz / 100U) % 10U);
-        out[1] = (char)('0' + (mhz / 10U) % 10U);
-        out[2] = (char)('0' + mhz % 10U);
-        out[3] = '.';
-        out[4] = (char)('0' + (frac / 100U) % 10U);
-        out[5] = (char)('0' + (frac / 10U) % 10U);
-        out[6] = (char)('0' + frac % 10U);
-        out[7] = '\0';
-    } else {
-        ui_u32_str(khz, out);
+    if (style == 1U) { /* FM: MHz 3 decimals */
+        uint32_t mhz = freq10 / 100000U;
+        uint32_t frac = (freq10 % 100000U) / 100U;
+        uint8_t n = 0U;
+        char tmp[8];
+        ui_u32_str(mhz, tmp);
+        uint8_t tn = 0U; while (tmp[tn]) { out[n++] = tmp[tn++]; }
+        out[n++] = '.';
+        out[n++] = (char)('0' + (frac / 100U) % 10U);
+        out[n++] = (char)('0' + (frac / 10U) % 10U);
+        out[n++] = (char)('0' + frac % 10U);
+        out[n] = '\0';
+    } else if (style == 2U) { /* AIR/NFM: MHz 4 decimals */
+        uint32_t mhz = freq10 / 100000U;
+        uint32_t frac = (freq10 % 100000U) / 10U;
+        uint8_t n = 0U;
+        char tmp[8];
+        ui_u32_str(mhz, tmp);
+        uint8_t tn = 0U; while (tmp[tn]) { out[n++] = tmp[tn++]; }
+        out[n++] = '.';
+        out[n++] = (char)('0' + (frac / 1000U) % 10U);
+        out[n++] = (char)('0' + (frac / 100U) % 10U);
+        out[n++] = (char)('0' + (frac / 10U) % 10U);
+        out[n++] = (char)('0' + frac % 10U);
+        out[n] = '\0';
+    } else { /* kHz 2 decimals */
+        uint32_t khz = freq10 / 100U;
+        uint32_t frac = freq10 % 100U;
+        uint8_t n = 0U;
+        char tmp[10];
+        ui_u32_str(khz, tmp);
+        uint8_t tn = 0U; while (tmp[tn]) { out[n++] = tmp[tn++]; }
+        out[n++] = '.';
+        out[n++] = (char)('0' + (frac / 10U) % 10U);
+        out[n++] = (char)('0' + frac % 10U);
+        out[n] = '\0';
     }
 }
-
 static bool ui_scanning;
 static char ui_msg[12];
 static uint32_t ui_msg_until;
@@ -1255,67 +1365,86 @@ static uint32_t ui_nice_tick(uint32_t span)
     return p;
 }
 
-static void ui_fmt_edge(uint32_t khz, uint8_t mode, char *out)
+static void ui_fmt_edge10(uint32_t freq10, uint8_t style, char *out)
 {
-    if (mode == BAND_MODE_FM) {
-        char tmp[8];
-        uint8_t tn = 0U;
-        uint32_t mhz = khz / 1000U;
-        if (mhz == 0U) tmp[tn++] = '0';
-        while (mhz > 0U) { tmp[tn++] = (char)('0' + (mhz % 10U)); mhz /= 10U; }
-        uint8_t n = 0U;
-        for (uint8_t i = 0U; i < tn; i++) out[n++] = tmp[tn - 1U - i];
-        out[n++] = '.';
-        out[n++] = (char)('0' + ((khz % 1000U) / 100U));
-        out[n] = '\0';
-    } else if (mode == BAND_MODE_AIR || mode == BAND_MODE_NFM) {
-        ui_fmt_freq(khz, mode, out);
-    } else {
-        ui_u32_str(khz, out);
-    }
+    if (style == 0U) ui_u32_str(freq10 / 100U, out);
+    else ui_fmt_freq(freq10, style, out);
 }
 
 static void ui_draw_scale(void)
 {
-    const Band *b = band_at(g_radio.band);
-    uint32_t span = b->end_khz - b->start_khz;
+    uint32_t start10, end10;
+    uint8_t style = ui_disp_style();
+    if (g_radio.free_mode) {
+        ui_free_bounds(ui_free_mod(), &start10, &end10);
+    } else {
+        const Band *b = band_at(g_radio.band);
+        start10 = b->start_khz * 100U;
+        end10 = b->end_khz * 100U;
+    }
+    uint32_t span = end10 - start10;
     if (span == 0U) return;
     const int16_t axis = 38;
     DrawHLine(0, axis, 128, C_FILL);
     uint32_t tick = ui_nice_tick(span);
     if (tick >= 2U) {
         uint32_t minor = tick / 2U;
-        uint32_t f = ((b->start_khz + minor - 1U) / minor) * minor;
-        for (; f <= b->end_khz; f += minor) {
+        uint32_t f = ((start10 + minor - 1U) / minor) * minor;
+        for (; f <= end10; f += minor) {
             if ((f % tick) == 0U) continue;
-            uint8_t x = (uint8_t)(((uint64_t)(f - b->start_khz) * 127U) / span);
+            uint8_t x = (uint8_t)(((uint64_t)(f - start10) * 127U) / span);
             DrawVLine(x, axis - 1, 2, C_FILL);
         }
     }
-    uint32_t f = ((b->start_khz + tick - 1U) / tick) * tick;
-    for (; f <= b->end_khz; f += tick) {
-        uint8_t x = (uint8_t)(((uint64_t)(f - b->start_khz) * 127U) / span);
+    uint32_t f = ((start10 + tick - 1U) / tick) * tick;
+    for (; f <= end10; f += tick) {
+        uint8_t x = (uint8_t)(((uint64_t)(f - start10) * 127U) / span);
         DrawVLine(x, axis - 4, 5, C_FILL);
     }
     uint32_t fr = g_radio.freq;
-    if (fr < b->start_khz) fr = b->start_khz;
-    if (fr > b->end_khz) fr = b->end_khz;
-    uint8_t ax = (uint8_t)(((uint64_t)(fr - b->start_khz) * 127U) / span);
+    if (fr < start10) fr = start10;
+    if (fr > end10) fr = end10;
+    uint8_t ax = (uint8_t)(((uint64_t)(fr - start10) * 127U) / span);
     FillRect((int16_t)ax - 2, axis - 5, 5, 1, C_FILL);
     FillRect((int16_t)ax - 1, axis - 4, 3, 1, C_FILL);
     DrawVLine((int16_t)ax, axis - 3, 3, C_FILL);
-    char el[12], er[12];
-    ui_fmt_edge(b->start_khz, b->mode, el);
-    ui_fmt_edge(b->end_khz, b->mode, er);
+    char el[14], er[14];
+    ui_fmt_edge10(start10, style, el);
+    ui_fmt_edge10(end10, style, er);
     PrintSmall(1, 46, "%s", el);
     PrintSmallEx(127, 46, POS_R, C_FILL, "%s", er);
+}
+
+static const uint32_t UI_DIGIT_PLACE[8] = {
+    10000000U, 1000000U, 100000U, 10000U, 1000U, 100U, 10U, 1U
+};
+static uint8_t ui_digit_idx;
+
+static void ui_draw_input_freq(void)
+{
+    char str[10];
+    char raw[8];
+    for (uint8_t i = 0U; i < 8U; i++)
+        raw[i] = (char)('0' + ((g_radio.freq / UI_DIGIT_PLACE[i]) % 10U));
+    str[0] = raw[0]; str[1] = raw[1]; str[2] = raw[2];
+    str[3] = raw[3]; str[4] = raw[4]; str[5] = raw[5];
+    str[6] = '.';
+    str[7] = raw[6]; str[8] = raw[7]; str[9] = '\0';
+    PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", str);
+    uint8_t idx = ui_digit_idx & 7U;
+    int16_t dx = (idx < 6U) ? (int16_t)(18 + idx * 11) : (int16_t)(18 + 66 + 4 + (idx - 6U) * 11);
+    DrawRect((int16_t)(dx - 1), 8, 12, 16, C_FILL);
 }
 
 static void ui_draw(int16_t level, uint16_t batt_mv)
 {
     const Band *b = band_at(g_radio.band);
     ST7565_FillScreen(0x00U);
-    if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
+    if (g_radio.free_input) {
+        PrintSmall(2, 6, "INPUT %s", FREE_MOD_NAMES[ui_free_mod()]);
+    } else if (g_radio.free_mode) {
+        PrintSmall(2, 6, "FREE %s", FREE_MOD_NAMES[ui_free_mod()]);
+    } else if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
     else if (b->mode == BAND_MODE_NFM) PrintSmall(2, 6, "%s NFM", b->name);
     else if (b->mode == BAND_MODE_AM) PrintSmall(2, 6, "%s %s", b->name, g_radio.sam ? "SAM" : "AM");
     else {
@@ -1343,18 +1472,30 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
         out[oi] = '\0';
         PrintSmallEx(94, 6, POS_R, C_FILL, "%s", out);
     }
-    char fs[8];
-    ui_fmt_freq(g_radio.freq, b->mode, fs);
-    PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", fs);
-    PrintSmallEx(64, 28, POS_C, C_FILL, (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR || b->mode == BAND_MODE_NFM) ? "MHz" : "kHz");
+    uint8_t style = ui_disp_style();
+    if (g_radio.free_input) {
+        ui_draw_input_freq();
+    } else {
+        char fs[14];
+        ui_fmt_freq(g_radio.freq, style, fs);
+        PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", fs);
+    }
+    PrintSmallEx(64, 28, POS_C, C_FILL, (style != 0U) ? "MHz" : "kHz");
     if (level > -200) PrintSmallEx(126, 28, POS_R, C_FILL, "L %d", (int)(level / 10));
     ui_draw_scale();
-    char st[8];
+    char st[10];
     ui_step_label(st);
-    PrintSmallEx(16, 60, POS_C, C_FILL, "< BND");
-    PrintSmallEx(48, 60, POS_C, C_FILL, "BND >");
-    PrintSmallEx(80, 60, POS_C, C_FILL, "BW %s", ui_bw_label());
-    PrintSmallEx(112, 60, POS_C, C_FILL, "STP %s", st);
+    if (g_radio.free_input) {
+        PrintSmallEx(12, 60, POS_C, C_FILL, "< DGT");
+        PrintSmallEx(40, 60, POS_C, C_FILL, "DGT >");
+        PrintSmallEx(68, 60, POS_C, C_FILL, "BW %s", ui_bw_label());
+        PrintSmallEx(106, 60, POS_C, C_FILL, "DIRECT");
+    } else {
+        PrintSmallEx(12, 60, POS_C, C_FILL, "< BND");
+        PrintSmallEx(40, 60, POS_C, C_FILL, "BND >");
+        PrintSmallEx(68, 60, POS_C, C_FILL, "BW %s", ui_bw_label());
+        PrintSmallEx(106, 60, POS_C, C_FILL, "STP %s", st);
+    }
     ST7565_Blit();
 }
 
@@ -1370,7 +1511,7 @@ static void ui_switch_band(int dir, uint32_t t_ms)
     g_radio.band = nb;
     const Band *b = band_at(nb);
     uint32_t f = g_radio.band_freq[nb];
-    if (f < b->start_khz || f > b->end_khz) f = band_default_freq(nb);
+    if (f < b->start_khz * 100U || f > b->end_khz * 100U) f = band_default_freq(nb);
     g_radio.freq = f;
     g_radio.band_freq[nb] = f;
     (void)ui_apply_all();
@@ -1389,31 +1530,40 @@ static UiButton buttons[6];
 
 static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
 {
-    const Band *b = band_at(g_radio.band);
-    uint32_t step = b->step_khz;
+    BandMode smode = ui_scan_mode();
+    uint32_t min10, max10, step;
+    if (g_radio.free_mode) {
+        ui_free_bounds(ui_free_mod(), &min10, &max10);
+        step = FREE_STEPS[ui_free_step()];
+    } else {
+        const Band *b = band_at(g_radio.band);
+        min10 = b->start_khz * 100U;
+        max10 = b->end_khz * 100U;
+        step = b->step_khz * 100U;
+    }
     if (step == 0U) step = 1U;
     uint32_t origin = g_radio.freq;
     uint32_t f = origin;
-    uint32_t span = (b->end_khz - b->start_khz) / step + 1U;
+    uint32_t span = (max10 - min10) / step + 1U;
     uint32_t settle = 50U;
-    if (b->mode == BAND_MODE_FM) settle = 80U;
-    else if (b->mode == BAND_MODE_AIR) settle = 40U;
-    else if (b->mode == BAND_MODE_NFM) settle = 40U;
-    else if (b->mode == BAND_MODE_LSB || b->mode == BAND_MODE_USB) settle = 30U;
+    if (smode == BAND_MODE_FM) settle = 80U;
+    else if (smode == BAND_MODE_AIR || smode == BAND_MODE_NFM) settle = 40U;
+    else if (smode == BAND_MODE_LSB || smode == BAND_MODE_USB) settle = 30U;
     ui_scanning = true;
     bool armed = false;
     bool abort = false;
     bool found = false;
     for (uint32_t n = 0U; n < span; n++) {
         int32_t nf = (int32_t)f + (int32_t)dir * (int32_t)step;
-        if (nf > (int32_t)b->end_khz) nf = (int32_t)b->start_khz;
-        else if (nf < (int32_t)b->start_khz) nf = (int32_t)b->end_khz;
+        if (nf > (int32_t)max10) nf = (int32_t)min10;
+        else if (nf < (int32_t)min10) nf = (int32_t)max10;
         f = (uint32_t)nf;
         g_radio.freq = f;
         (void)ui_apply_tune();
         for (uint32_t w = 0U; w < settle; w++) {
             wait_ms_1();
             (*t_ms)++;
+            ui_now_ms = *t_ms;
             if ((USART1->ISR & USART_ISR_RXNE) != 0U) { abort = true; break; }
             bool any_low = false;
             for (uint8_t i = 0U; i < 6U; i++) {
@@ -1424,20 +1574,26 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
         }
         if (abort) break;
         uint16_t q[7] = {0};
-        bool ok = (b->mode == BAND_MODE_FM) ? tef6686_get_quality(q) : tef6686_get_quality_am(q);
+        bool ok = (smode == BAND_MODE_FM) ? tef6686_get_quality(q) : tef6686_get_quality_am(q);
         if (ok) {
             *level = (int16_t)q[1];
-            if (ui_scan_is_station(q, b->mode)) { found = true; break; }
+            if (ui_scan_is_station(q, (uint8_t)smode)) { found = true; break; }
         }
         ui_draw(*level, batt_mv);
     }
     ui_scanning = false;
     if (found || abort) {
         g_radio.freq = f;
-        g_radio.band_freq[g_radio.band] = f;
-        state_mark_band(g_radio.band, *t_ms);
+        if (g_radio.free_mode) {
+            g_radio.free_freq = f;
+            state_mark_global(*t_ms);
+        } else {
+            g_radio.band_freq[g_radio.band] = f;
+            state_mark_band(g_radio.band, *t_ms);
+        }
     } else {
         g_radio.freq = origin;
+        if (g_radio.free_mode) g_radio.free_freq = origin;
     }
     (void)ui_apply_all();
     for (uint8_t i = 0U; i < 6U; i++) {
@@ -1601,16 +1757,87 @@ static void ui_do_spectrum(uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
 
 #endif /* ENABLE_MPX_SPECTRUM */
 
+static void ui_free_reapply(uint32_t t_ms)
+{
+    uint8_t m = ui_free_mod();
+    uint32_t mn, mx;
+    ui_free_bounds(m, &mn, &mx);
+    if (g_radio.free_freq < mn || g_radio.free_freq > mx)
+        g_radio.free_freq = ui_free_default(m);
+    g_radio.freq = g_radio.free_freq;
+    (void)ui_apply_all();
+    state_mark_global(t_ms);
+}
+
+static void ui_cycle_free_mod(int8_t dir, uint32_t t_ms)
+{
+    uint8_t m = ui_free_mod();
+    if (dir > 0) m = (uint8_t)((m + 1U) % FREE_MOD_COUNT);
+    else m = (m == 0U) ? (uint8_t)(FREE_MOD_COUNT - 1U) : (uint8_t)(m - 1U);
+    g_radio.free_mod = m;
+    ui_free_reapply(t_ms);
+}
+
+static void ui_toggle_free_mode(uint32_t t_ms)
+{
+    if (!g_radio.free_mode) {
+        const Band *b = band_at(g_radio.band);
+        if (b->mode == BAND_MODE_FM) g_radio.free_mod = FREE_MOD_FM;
+        else if (b->mode == BAND_MODE_AIR) g_radio.free_mod = FREE_MOD_AIR;
+        else if (b->mode == BAND_MODE_NFM) g_radio.free_mod = FREE_MOD_NFM;
+        else if (b->mode == BAND_MODE_AM) g_radio.free_mod = g_radio.sam ? FREE_MOD_SAM : FREE_MOD_AM;
+        else if (g_radio.ssb_alt == 1U) g_radio.free_mod = FREE_MOD_CW;
+        else if (g_radio.ssb_alt == 2U) g_radio.free_mod = FREE_MOD_RTTY;
+        else if (g_radio.ssb_alt == 3U) g_radio.free_mod = FREE_MOD_PSK;
+        else g_radio.free_mod = (b->mode == BAND_MODE_USB) ? FREE_MOD_USB : FREE_MOD_LSB;
+        g_radio.free_freq = g_radio.freq;
+        uint32_t mn, mx;
+        ui_free_bounds(ui_free_mod(), &mn, &mx);
+        if (g_radio.free_freq < mn || g_radio.free_freq > mx)
+            g_radio.free_freq = ui_free_default(ui_free_mod());
+        g_radio.free_mode = true;
+        g_radio.free_input = false;
+        g_radio.freq = g_radio.free_freq;
+    } else {
+        uint32_t f = g_radio.freq;
+        int found = -1;
+        uint8_t count = bands_count();
+        for (uint8_t i = 0U; i < count; i++) {
+            const Band *bd = band_at(i);
+            if (f >= bd->start_khz * 100U && f <= bd->end_khz * 100U) { found = (int)i; break; }
+        }
+        if (found >= 0) {
+            g_radio.band = (uint8_t)found;
+            g_radio.freq = f;
+            g_radio.band_freq[g_radio.band] = f;
+        } else {
+            const Band *bd = band_at(g_radio.band);
+            uint32_t bf = g_radio.band_freq[g_radio.band];
+            if (bf < bd->start_khz * 100U || bf > bd->end_khz * 100U)
+                bf = band_default_freq(g_radio.band);
+            g_radio.band_freq[g_radio.band] = bf;
+            g_radio.freq = bf;
+        }
+        g_radio.free_mode = false;
+        g_radio.free_input = false;
+    }
+    (void)ui_apply_all();
+    state_mark_global(t_ms);
+}
+
 static void ui_preset_save(uint32_t t_ms)
 {
     uint8_t slot = 0U;
     bool have = false;
-    uint32_t f; uint8_t b, bw, alt; bool sam;
+    uint32_t f; uint8_t b, bw, alt, fmod, fstep; bool sam, fmode, finput;
     for (uint8_t i = 0U; i < PRESET_SLOTS; i++) {
-        if (!store_preset_get(i, &f, &b, &bw, &sam, &alt)) { slot = i; have = true; break; }
+        if (!store_preset_get(i, &f, &b, &bw, &sam, &alt, &fmode, &finput, &fmod, &fstep)) {
+            slot = i; have = true; break;
+        }
     }
     if (!have) slot = (uint8_t)((ui_preset_cur + 1U) % PRESET_SLOTS);
-    store_preset_set(slot, g_radio.freq, g_radio.band, g_radio.bw_idx, g_radio.sam, g_radio.ssb_alt);
+    store_preset_set(slot, g_radio.freq, g_radio.band, g_radio.bw_idx, g_radio.sam, g_radio.ssb_alt,
+                     g_radio.free_mode, g_radio.free_input, g_radio.free_mod, g_radio.free_step);
     ui_preset_cur = slot;
     char m[10];
     m[0] = 'S'; m[1] = 'A'; m[2] = 'V'; m[3] = 'E'; m[4] = ' '; m[5] = 'P';
@@ -1620,10 +1847,15 @@ static void ui_preset_save(uint32_t t_ms)
 
 static int8_t ui_preset_find_current(void)
 {
-    uint32_t f; uint8_t b, bw, alt; bool sam;
+    uint32_t f; uint8_t b, bw, alt, fmod, fstep; bool sam, fmode, finput;
     for (uint8_t i = 0U; i < PRESET_SLOTS; i++) {
-        if (!store_preset_get(i, &f, &b, &bw, &sam, &alt)) continue;
-        if (b == g_radio.band && f == g_radio.freq) return (int8_t)i;
+        if (!store_preset_get(i, &f, &b, &bw, &sam, &alt, &fmode, &finput, &fmod, &fstep)) continue;
+        if (fmode != g_radio.free_mode) continue;
+        if (fmode) {
+            if (finput == g_radio.free_input && fmod == ui_free_mod() && f == g_radio.freq) return (int8_t)i;
+        } else {
+            if (b == g_radio.band && f == g_radio.freq) return (int8_t)i;
+        }
     }
     return -1;
 }
@@ -1644,23 +1876,42 @@ static void ui_preset_toggle(uint32_t t_ms)
 
 static void ui_preset_recall(uint32_t t_ms)
 {
-    uint32_t f; uint8_t b, bw, alt; bool sam;
+    uint32_t f; uint8_t b, bw, alt, fmod, fstep; bool sam, fmode, finput;
     for (uint8_t n = 1U; n <= PRESET_SLOTS; n++) {
         uint8_t slot = (uint8_t)((ui_preset_cur + n) % PRESET_SLOTS);
-        if (!store_preset_get(slot, &f, &b, &bw, &sam, &alt)) continue;
-        if (b >= bands_count()) continue;
-        const Band *bd = band_at(b);
-        if (f < bd->start_khz || f > bd->end_khz) continue;
-        ui_preset_cur = slot;
-        g_radio.band = b;
-        g_radio.freq = f;
-        g_radio.band_freq[b] = f;
-        g_radio.bw_idx = bw;
-        g_radio.sam = sam;
-        g_radio.ssb_alt = alt;
-        (void)ui_apply_all();
-        state_mark_global(t_ms);
-        state_mark_band(b, t_ms);
+        if (!store_preset_get(slot, &f, &b, &bw, &sam, &alt, &fmode, &finput, &fmod, &fstep)) continue;
+        if (fmode) {
+            if (fmod >= FREE_MOD_COUNT || fstep >= 12U) continue;
+            uint32_t mn, mx;
+            ui_free_bounds(fmod, &mn, &mx);
+            if (f < mn || f > mx) continue;
+            ui_preset_cur = slot;
+            g_radio.free_mode = true;
+            g_radio.free_input = finput;
+            g_radio.free_mod = fmod;
+            g_radio.free_step = fstep;
+            g_radio.free_freq = f;
+            g_radio.freq = f;
+            g_radio.bw_idx = bw;
+            (void)ui_apply_all();
+            state_mark_global(t_ms);
+        } else {
+            if (b >= bands_count()) continue;
+            const Band *bd = band_at(b);
+            if (f < bd->start_khz * 100U || f > bd->end_khz * 100U) continue;
+            ui_preset_cur = slot;
+            g_radio.free_mode = false;
+            g_radio.free_input = false;
+            g_radio.band = b;
+            g_radio.freq = f;
+            g_radio.band_freq[b] = f;
+            g_radio.bw_idx = bw;
+            g_radio.sam = sam;
+            g_radio.ssb_alt = alt;
+            (void)ui_apply_all();
+            state_mark_global(t_ms);
+            state_mark_band(b, t_ms);
+        }
         char m[8];
         m[0] = 'P';
         m[1] = (char)('1' + slot);
@@ -1788,6 +2039,130 @@ static void ui_do_menu(uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
     ui_draw(*level, batt_mv);
 }
 
+static void ui_tmode_get(char *buf)
+{
+    const char *s2 = g_radio.free_input ? "Input" : (g_radio.free_mode ? "Free" : "Band");
+    uint8_t n = 0U;
+    while (s2[n] != '\0') { buf[n] = s2[n]; n++; }
+    buf[n] = '\0';
+}
+static void ui_tmode_adj(int8_t dir)
+{
+    (void)dir;
+    if (!g_radio.free_mode) {
+        ui_toggle_free_mode(ui_now_ms);
+    } else if (!g_radio.free_input) {
+        g_radio.free_input = true;
+        ui_digit_idx = 2U;
+        state_mark_global(ui_now_ms);
+    } else {
+        g_radio.free_input = false;
+        ui_toggle_free_mode(ui_now_ms);
+    }
+}
+static void ui_tmod_get(char *buf)
+{
+    const char *s2 = FREE_MOD_NAMES[ui_free_mod()];
+    uint8_t n = 0U;
+    while (s2[n] != '\0') { buf[n] = s2[n]; n++; }
+    buf[n] = '\0';
+}
+static void ui_tmod_adj(int8_t dir) { ui_cycle_free_mod(dir, ui_now_ms); }
+static void ui_tstep_get(char *buf)
+{
+    const char *s2 = FREE_STEP_NAMES[ui_free_step()];
+    uint8_t n = 0U;
+    while (s2[n] != '\0') { buf[n] = s2[n]; n++; }
+    buf[n] = '\0';
+}
+static void ui_tstep_adj(int8_t dir)
+{
+    uint8_t v = ui_free_step();
+    if (dir > 0) v = (uint8_t)((v + 1U) % 12U);
+    else v = (v == 0U) ? 11U : (uint8_t)(v - 1U);
+    g_radio.free_step = v;
+    state_mark_global(ui_now_ms);
+}
+
+static const UiMenuItem UI_TUNE_MENU[] = {
+    { "Mode", ui_tmode_get, ui_tmode_adj },
+    { "Mod",  ui_tmod_get,  ui_tmod_adj  },
+    { "Step", ui_tstep_get, ui_tstep_adj },
+};
+#define UI_TUNE_MENU_COUNT ((uint8_t)(sizeof(UI_TUNE_MENU) / sizeof(UI_TUNE_MENU[0])))
+static uint8_t ui_tune_menu_idx;
+
+static void ui_tune_menu_draw(void)
+{
+    ST7565_FillScreen(0x00U);
+    PrintSmall(2, 6, "TUNE");
+    DrawHLine(0, 9, 128, C_FILL);
+    for (uint8_t i = 0U; i < UI_TUNE_MENU_COUNT; i++) {
+        uint8_t row_y = (uint8_t)(12U + i * 11U);
+        uint8_t base = (uint8_t)(row_y + 7U);
+        PrintSmall(3, base, "%s", UI_TUNE_MENU[i].name);
+        char val[12];
+        UI_TUNE_MENU[i].get(val);
+        PrintSmallEx(122, base, POS_R, C_FILL, "%s", val);
+        if (i == ui_tune_menu_idx) FillRect(0, row_y, 128, 10, C_INVERT);
+    }
+    ST7565_Blit();
+}
+
+static void ui_do_tune_menu(uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
+{
+    uint8_t p1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
+    uint8_t p2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
+    uint8_t b14 = ui_read(GPIOB,14U);
+    uint32_t b14_down = 0U;
+    int8_t acc1 = 0, acc2 = 0;
+    bool redraw = true;
+    for (;;) {
+        if (redraw) { ui_tune_menu_draw(); redraw = false; }
+        wait_ms_1();
+        (*t_ms)++;
+        ui_now_ms = *t_ms;
+        if ((USART1->ISR & USART_ISR_RXNE) != 0U) { (void)USART1->RDR; break; }
+        uint8_t n1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
+        if (n1 != p1) {
+            acc1 = (int8_t)(acc1 + enc_table[(p1 << 2) | n1]);
+            p1 = n1;
+            if (acc1 >= 4 || acc1 <= -4) {
+                int32_t dir = (acc1 > 0) ? 1 : -1;
+                acc1 = (int8_t)(acc1 - dir * 4);
+                if (dir > 0) ui_tune_menu_idx = (uint8_t)((ui_tune_menu_idx + 1U) % UI_TUNE_MENU_COUNT);
+                else ui_tune_menu_idx = (ui_tune_menu_idx == 0U) ? (uint8_t)(UI_TUNE_MENU_COUNT - 1U) : (uint8_t)(ui_tune_menu_idx - 1U);
+                redraw = true;
+            }
+        }
+        uint8_t n2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
+        if (n2 != p2) {
+            acc2 = (int8_t)(acc2 + enc_table[(p2 << 2) | n2]);
+            p2 = n2;
+            if (acc2 >= 4 || acc2 <= -4) {
+                int32_t dir = (acc2 > 0) ? 1 : -1;
+                acc2 = (int8_t)(acc2 - dir * 4);
+                UI_TUNE_MENU[ui_tune_menu_idx].adj((int8_t)dir);
+                redraw = true;
+            }
+        }
+        uint8_t nb14 = ui_read(GPIOB,14U);
+        if (nb14 != b14) {
+            b14 = nb14;
+            if (nb14 == 0U) b14_down = *t_ms;
+            else if (*t_ms - b14_down >= 20U) break;
+        }
+        state_poll(*t_ms);
+    }
+    for (uint8_t i = 0U; i < 6U; i++) {
+        uint8_t v = ui_read(buttons[i].port, buttons[i].pin);
+        buttons[i].prev = v;
+        buttons[i].long_done = (v == 0U);
+    }
+    state_poll(*t_ms + 1000U);
+    ui_draw(*level, batt_mv);
+}
+
 static void cmd_ui(void)
 {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN;
@@ -1838,17 +2213,45 @@ static void cmd_ui(void)
             if (acc1 >= 4 || acc1 <= -4) {
                 int32_t dir = (acc1 > 0) ? 1 : -1;
                 acc1 = (int8_t)(acc1 - dir * 4);
-                uint32_t step = ui_step_khz();
-                const Band *b = band_at(g_radio.band);
-                int32_t f = (int32_t)g_radio.freq + dir * (int32_t)step;
-                if (f < (int32_t)b->start_khz) f = (int32_t)b->end_khz;
-                else if (f > (int32_t)b->end_khz) f = (int32_t)b->start_khz;
-                if ((uint32_t)f != g_radio.freq) {
-                    g_radio.freq = (uint32_t)f;
-                    g_radio.band_freq[g_radio.band] = (uint32_t)f;
-                    (void)ui_apply_all();
-                    state_mark_band(g_radio.band, t_ms);
-                    changed = true;
+                uint32_t min10, max10;
+                if (g_radio.free_mode) {
+                    ui_free_bounds(ui_free_mod(), &min10, &max10);
+                } else {
+                    const Band *b = band_at(g_radio.band);
+                    min10 = b->start_khz * 100U;
+                    max10 = b->end_khz * 100U;
+                }
+                if (g_radio.free_input) {
+                    uint32_t place = UI_DIGIT_PLACE[ui_digit_idx & 7U];
+                    uint32_t digit = (g_radio.freq / place) % 10U;
+                    int nd = (int)digit + (int)dir;
+                    if (nd < 0) nd = 9;
+                    else if (nd > 9) nd = 0;
+                    int32_t nf = (int32_t)g_radio.freq + ((int32_t)nd - (int32_t)digit) * (int32_t)place;
+                    if (nf >= (int32_t)min10 && nf <= (int32_t)max10) {
+                        g_radio.freq = (uint32_t)nf;
+                        g_radio.free_freq = (uint32_t)nf;
+                        (void)ui_apply_all();
+                        state_mark_global(t_ms);
+                        changed = true;
+                    }
+                } else {
+                    uint32_t step = ui_step10();
+                    int32_t f = (int32_t)g_radio.freq + dir * (int32_t)step;
+                    if (f < (int32_t)min10) f = (int32_t)max10;
+                    else if (f > (int32_t)max10) f = (int32_t)min10;
+                    if ((uint32_t)f != g_radio.freq) {
+                        g_radio.freq = (uint32_t)f;
+                        if (g_radio.free_mode) {
+                            g_radio.free_freq = (uint32_t)f;
+                            state_mark_global(t_ms);
+                        } else {
+                            g_radio.band_freq[g_radio.band] = (uint32_t)f;
+                            state_mark_band(g_radio.band, t_ms);
+                        }
+                        (void)ui_apply_all();
+                        changed = true;
+                    }
                 }
             }
         }
@@ -1901,19 +2304,29 @@ static void cmd_ui(void)
                             v = ui_read(buttons[i].port, buttons[i].pin);
                             changed = true;
                         }
+#else
+                    } else if (i == 4U) { /* PB4 long: tune menu (Band/Free, Mod, Step) */
+                        ui_do_tune_menu(&t_ms, &level, batt_mv);
+                        v = ui_read(buttons[i].port, buttons[i].pin);
+                        changed = true;
 #endif
-                    } else if (i == 5U) { /* PB5 long: SAM on AM, alt modes on SSB */
-                        const Band *bb = band_at(g_radio.band);
-                        if (bb->mode == BAND_MODE_AM) {
-                            g_radio.sam = !g_radio.sam;
-                            (void)ui_apply_all();
-                            state_mark_global(t_ms);
+                    } else if (i == 5U) { /* PB5 long: free mod cycle / SAM / SSB alt */
+                        if (g_radio.free_mode) {
+                            ui_cycle_free_mod(1, t_ms);
                             changed = true;
-                        } else if (bb->mode == BAND_MODE_LSB || bb->mode == BAND_MODE_USB) {
-                            g_radio.ssb_alt = (uint8_t)((g_radio.ssb_alt + 1U) & 3U);
-                            (void)ui_apply_all();
-                            state_mark_global(t_ms);
-                            changed = true;
+                        } else {
+                            const Band *bb = band_at(g_radio.band);
+                            if (bb->mode == BAND_MODE_AM) {
+                                g_radio.sam = !g_radio.sam;
+                                (void)ui_apply_all();
+                                state_mark_global(t_ms);
+                                changed = true;
+                            } else if (bb->mode == BAND_MODE_LSB || bb->mode == BAND_MODE_USB) {
+                                g_radio.ssb_alt = (uint8_t)((g_radio.ssb_alt + 1U) & 3U);
+                                (void)ui_apply_all();
+                                state_mark_global(t_ms);
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -1930,24 +2343,44 @@ static void cmd_ui(void)
                         state_mark_global(t_ms);
                         changed = true;
                         break;
-                    case 2U: /* PA15 PREV */
-                        ui_switch_band(-1, t_ms);
-                        changed = true;
+                    case 2U: /* PA15 PREV: digit left / band prev / free mod prev */
+                        if (g_radio.free_input) {
+                            ui_digit_idx = (uint8_t)((ui_digit_idx + 7U) & 7U);
+                            changed = true;
+                        } else if (g_radio.free_mode) {
+                            ui_cycle_free_mod(-1, t_ms);
+                            changed = true;
+                        } else {
+                            ui_switch_band(-1, t_ms);
+                            changed = true;
+                        }
                         break;
-                    case 3U: /* PB3 NEXT */
-                        ui_switch_band(1, t_ms);
-                        changed = true;
+                    case 3U: /* PB3 NEXT: digit right / band next / free mod next */
+                        if (g_radio.free_input) {
+                            ui_digit_idx = (uint8_t)((ui_digit_idx + 1U) & 7U);
+                            changed = true;
+                        } else if (g_radio.free_mode) {
+                            ui_cycle_free_mod(1, t_ms);
+                            changed = true;
+                        } else {
+                            ui_switch_band(1, t_ms);
+                            changed = true;
+                        }
                         break;
                     case 4U: { /* PB4 BW */
-                        uint8_t n = ui_bw_count(band_at(g_radio.band)->mode);
+                        uint8_t n = ui_bw_count();
                         g_radio.bw_idx = (uint8_t)((g_radio.bw_idx + 1U) % n);
                         ui_apply_bandwidth();
                         state_mark_global(t_ms);
                         changed = true;
                         break;
                     }
-                    case 5U: /* PB5 STEP */
-                        g_radio.step_fine = !g_radio.step_fine;
+                    case 5U: /* PB5 STEP: free step cycle or fine-step toggle */
+                        if (g_radio.free_mode) {
+                            g_radio.free_step = (uint8_t)((ui_free_step() + 1U) % 12U);
+                        } else {
+                            g_radio.step_fine = !g_radio.step_fine;
+                        }
                         state_mark_global(t_ms);
                         changed = true;
                         break;
