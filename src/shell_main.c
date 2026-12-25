@@ -1044,19 +1044,27 @@ static const int8_t enc_table[16] = {
     0, 1, -1, 0
 };
 
-typedef struct { uint8_t mode; uint16_t bw; const char *label; } UiFmBw;
+typedef struct { uint8_t mode; uint16_t bw; const char *label; uint8_t own; } UiFmBw;
 static const UiFmBw FM_BW[] = {
-    { 1U, 3110U, "Auto" },
-    { 0U, 560U,  "56k"  },
-    { 0U, 1140U, "114k" },
-    { 0U, 1680U, "168k" },
-    { 0U, 2360U, "236k" },
-    { 0U, 3110U, "311k" },
+    { 1U, 3110U, "Auto", 0U },
+    { 0U, 560U,  "56k",  0U },
+    { 0U, 1140U, "114k", 0U },
+    { 0U, 1680U, "168k", 0U },
+    { 0U, 2360U, "236k", 0U },
+    { 0U, 3110U, "311k", 0U },
+    { 0U, 48U,   "48k",  1U },
+    { 0U, 42U,   "42k",  1U },
+    { 0U, 36U,   "36k",  1U },
+    { 0U, 32U,   "32k",  1U },
+    { 0U, 28U,   "28k",  1U },
 };
 #define FM_BW_COUNT ((uint8_t)(sizeof(FM_BW) / sizeof(FM_BW[0])))
 typedef struct { uint16_t bw; const char *label; } UiAmBw;
 static const UiAmBw AM_BW[] = {
     { 30U, "3k" }, { 40U, "4k" }, { 60U, "6k" }, { 80U, "8k" },
+    { 18U, "1.8k" }, { 20U, "2k" }, { 24U, "2.4k" }, { 35U, "3.5k" },
+    { 47U, "4.7k" }, { 51U, "5.1k" }, { 70U, "7k" }, { 100U, "10k" },
+    { 120U, "12k" }, { 170U, "17k" },
 };
 #define AM_BW_COUNT ((uint8_t)(sizeof(AM_BW) / sizeof(AM_BW[0])))
 
@@ -1074,10 +1082,11 @@ static void ui_apply_bandwidth(void)
     const Band *b = band_at(g_radio.band);
     if (b->mode == BAND_MODE_FM) {
         uint8_t i = (g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U;
-        (void)tef6686_set_bandwidth_fm(FM_BW[i].mode, FM_BW[i].bw);
+        if (FM_BW[i].own) (void)tef6686_set_fm_own_filter(FM_BW[i].bw);
+        else (void)tef6686_set_bandwidth_fm(FM_BW[i].mode, FM_BW[i].bw);
     } else {
         uint8_t i = (g_radio.bw_idx < AM_BW_COUNT) ? g_radio.bw_idx : 0U;
-        (void)tef6686_set_bandwidth_am(0U, AM_BW[i].bw);
+        (void)tef6686_set_am_filter(AM_BW[i].bw);
     }
 }
 static const char *ui_bw_label(void)
@@ -1255,6 +1264,7 @@ typedef struct {
     uint8_t pin;
     uint8_t prev;
     uint32_t down;
+    bool long_done;
 } UiButton;
 
 static void cmd_ui(void)
@@ -1279,12 +1289,12 @@ static void cmd_ui(void)
     uint8_t p1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
     uint8_t p2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
     UiButton buttons[6] = {
-        { GPIOB, 14U, 1U, 0U }, /* left encoder push: short next band, long prev */
-        { GPIOA, 11U, 1U, 0U }, /* right encoder push: short mute, long step */
-        { GPIOA, 15U, 1U, 0U }, /* PREV */
-        { GPIOB, 3U,  1U, 0U }, /* NEXT */
-        { GPIOB, 4U,  1U, 0U }, /* BW */
-        { GPIOB, 5U,  1U, 0U }, /* STEP */
+        { GPIOB, 14U, 1U, 0U, false }, /* left encoder push: short next band, long prev */
+        { GPIOA, 11U, 1U, 0U, false }, /* right encoder push: short mute, long step */
+        { GPIOA, 15U, 1U, 0U, false }, /* PREV */
+        { GPIOB, 3U,  1U, 0U, false }, /* NEXT */
+        { GPIOB, 4U,  1U, 0U, false }, /* BW */
+        { GPIOB, 5U,  1U, 0U, false }, /* STEP */
     };
     for (uint8_t i = 0U; i < 6U; i++) buttons[i].prev = ui_read(buttons[i].port, buttons[i].pin);
     int8_t acc1 = 0, acc2 = 0;
@@ -1339,24 +1349,31 @@ static void cmd_ui(void)
         }
         for (uint8_t i = 0U; i < 6U; i++) {
             uint8_t v = ui_read(buttons[i].port, buttons[i].pin);
-            if (v != buttons[i].prev) {
-                buttons[i].prev = v;
-                if (v == 0U) {
-                    buttons[i].down = t_ms;
-                } else if (t_ms - buttons[i].down >= 20U) {
-                    uint32_t dur = t_ms - buttons[i].down;
+            if (v == 0U && buttons[i].prev == 1U) {
+                buttons[i].down = t_ms;
+                buttons[i].long_done = false;
+            } else if (v == 0U && buttons[i].prev == 0U) {
+                if (!buttons[i].long_done && (t_ms - buttons[i].down) >= 240U) {
+                    buttons[i].long_done = true;
+                    if (i == 0U) { /* left encoder push long: previous band */
+                        ui_switch_band(-1, t_ms);
+                        changed = true;
+                    } else if (i == 1U) { /* right encoder push long: fine step */
+                        g_radio.step_fine = !g_radio.step_fine;
+                        state_mark_global(t_ms);
+                        changed = true;
+                    }
+                }
+            } else if (v == 1U && buttons[i].prev == 0U) {
+                if (!buttons[i].long_done && (t_ms - buttons[i].down) >= 20U) {
                     switch (i) {
-                    case 0U: /* left encoder push */
-                        ui_switch_band((dur >= 700U) ? -1 : 1, t_ms);
+                    case 0U: /* left encoder push short: next band */
+                        ui_switch_band(1, t_ms);
                         changed = true;
                         break;
-                    case 1U: /* right encoder push */
-                        if (dur >= 700U) {
-                            g_radio.step_fine = !g_radio.step_fine;
-                        } else {
-                            g_radio.muted = !g_radio.muted;
-                            (void)tef6686_set_mute(g_radio.muted);
-                        }
+                    case 1U: /* right encoder push short: mute */
+                        g_radio.muted = !g_radio.muted;
+                        (void)tef6686_set_mute(g_radio.muted);
                         state_mark_global(t_ms);
                         changed = true;
                         break;
@@ -1385,7 +1402,9 @@ static void cmd_ui(void)
                         break;
                     }
                 }
+                buttons[i].long_done = false;
             }
+            buttons[i].prev = v;
         }
         if (t_ms - lvl_ms >= 500U) {
             lvl_ms = t_ms;

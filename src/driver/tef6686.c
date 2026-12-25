@@ -3,6 +3,7 @@
 #include "driver/tef6686_dsp_ssb.h"
 #include "driver/tef6686_dsp_air.h"
 #include "driver/tef6686_initvals.h"
+#include "driver/tef6686_filters.h"
 #include "stm32l0xx.h"
 
 #define I2C_TIMEOUT 200000U
@@ -241,47 +242,112 @@ static bool tef_patch_mode_air(void)
     return true;
 }
 
+static uint16_t s_fm_record[2];
+static uint8_t s_fm_record_last;
+static uint16_t s_fm_own_width;
+static uint16_t s_am_set[2] = { 30U, 40U };
+static uint8_t s_am_set_last;
+
+static void tef_filters_reset(void)
+{
+    s_fm_record[0] = 0U; s_fm_record[1] = 0U;
+    s_fm_record_last = 0U;
+    s_fm_own_width = 0U;
+    s_am_set[0] = 30U; s_am_set[1] = 40U;
+    s_am_set_last = 0U;
+}
+
+static bool tef_read_memory(uint16_t addr, uint16_t *val)
+{
+    uint8_t cmd[7] = {
+        0xFAU, 0x82U, 0x01U, 0x00U, 0x00U,
+        (uint8_t)(addr >> 8), (uint8_t)addr
+    };
+    if (!i2c1_write(TEF6686_I2C_ADDR, cmd, 7U)) return false;
+    tef_delay_us(30U);
+    uint8_t raw[2];
+    if (!i2c1_read(TEF6686_I2C_ADDR, raw, 2U)) return false;
+    *val = ((uint16_t)raw[0] << 8) | raw[1];
+    return true;
+}
+
+bool tef6686_set_fm_own_filter(uint16_t width_khz)
+{
+    uint8_t own = 0U;
+    while (own < 5U && tef_fm_own_widths[own] != width_khz) own++;
+    if (own >= 5U) return false;
+    uint8_t record;
+    if (s_fm_record[0] == width_khz) record = 0U;
+    else if (s_fm_record[1] == width_khz) record = 1U;
+    else record = 2U;
+    if (record == 2U) {
+        record = s_fm_record_last ? 0U : 1U;
+        uint16_t addr = (uint16_t)(0x114CU + 30U * (17U + record));
+        if (!tef6686_write_memory(addr, 0U)) return false;
+        for (uint8_t i = 0U; i < 28U; i++) {
+            if (!tef6686_write_memory((uint16_t)(addr + 1U + i),
+                                      (uint16_t)(int16_t)tef_fm_own[own][i]))
+                return false;
+        }
+        s_fm_record[record] = width_khz;
+    }
+    s_fm_record_last = record;
+    if (s_fm_own_width == 0U) {
+        (void)tef6686_set_bandwidth_fm(0U, 560U);
+        tef_delay_ms(10U);
+    }
+    uint16_t want = (uint16_t)(17U + record);
+    uint16_t now = 0U;
+    for (uint8_t i = 0U; i < 3U && now != want; i++) {
+        if (!tef6686_write_memory(0x0B3BU, want)) return false;
+        if (!tef6686_write_memory(0x0B4DU, want)) return false;
+        tef_delay_ms(3U);
+        if (!tef_read_memory(0x0B4DU, &now)) return false;
+    }
+    s_fm_own_width = width_khz;
+    return true;
+}
+
+bool tef6686_set_am_filter(uint16_t width_01khz)
+{
+    if (width_01khz == 60U || width_01khz == 80U)
+        return tef6686_set_bandwidth_am(0U, width_01khz);
+    uint8_t idx = 0U;
+    while (idx < TEF_AM_FILTER_COUNT && tef_am_widths[idx] != width_01khz) idx++;
+    if (idx >= TEF_AM_FILTER_COUNT) return false;
+    uint8_t set;
+    if (s_am_set[0] == width_01khz) set = 0U;
+    else if (s_am_set[1] == width_01khz) set = 1U;
+    else set = 2U;
+    if (set == 2U) {
+        set = s_am_set_last ? 0U : 1U;
+        for (uint8_t i = 0U; i < 16U; i++) {
+            int16_t tap = tef_am_taps[idx][i < 8U ? i : (uint8_t)(15U - i)];
+            if (!tef6686_write_memory((uint16_t)(0x10DFU + 16U * set + i),
+                                      (uint16_t)tap))
+                return false;
+        }
+        if (!tef6686_write_memory((uint16_t)(0x1123U + set), width_01khz))
+            return false;
+        s_am_set[set] = width_01khz;
+    }
+    s_am_set_last = set;
+    return tef6686_set_bandwidth_am(0U, set ? 40U : 30U);
+}
+
 static bool tef_init_variant(uint8_t variant)
 {
+    tef_filters_reset();
     tef6686_bus_init();
     tef_delay_ms(50U);
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
     if (!tef6686_write_raw(rst, 5U)) return false;
     tef_delay_ms(10U);
-    if (variant == TEF_VARIANT_NORMAL) {
-        if (!tef6686_load_chunks(tef_dsp_normal, (uint16_t)TEF_DSP_NORMAL_LEN)) return false;
-        tef_delay_ms(50U);
-        int16_t st0 = tef6686_get_state();
-        if (st0 < 0) return false;
-        uint16_t mode0[1] = { 0U };
-        (void)tef6686_set_cmd(TEF_MOD_SYSTEM, 1U, mode0, 1U);
-        uint16_t ana_out0[2] = { 0x0080U, 0x0001U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 21U, ana_out0, 2U);
-        uint16_t ainput0[1] = { 0U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 12U, ainput0, 1U);
-        uint16_t scaler0[2] = { 0x0020U, 0x0000U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 23U, scaler0, 2U);
-        uint16_t wg0[6] = { 0U, 0U, 0xFF38U, 0x0190U, 0xFF38U, 0x03E8U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 24U, wg0, 6U);
-        uint16_t out1_0[2] = { 0x0021U, 0x00E0U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 13U, out1_0, 2U);
-        uint16_t out2_0[2] = { 0x0080U, 0x00E0U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 13U, out2_0, 2U);
-        uint16_t deemph0[1] = { 500U };
-        (void)tef6686_set_cmd(TEF_MOD_FM, 31U, deemph0, 1U);
-        uint16_t rds0[3] = { 1U, 1U, 0U };
-        (void)tef6686_set_cmd(TEF_MOD_FM, 81U, rds0, 3U);
-        uint16_t mute0[1] = { s_muted ? 1U : 0U };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 11U, mute0, 1U);
-        uint16_t vol0[1] = { (uint16_t)(int16_t)(-599 + ((int32_t)s_volume * 649) / 100) };
-        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 10U, vol0, 1U);
-        s_patch_known = false;
-        s_variant_known = true;
-        s_variant = TEF_VARIANT_NORMAL;
-        return true;
-    }
-    const uint8_t *dsp = (variant == TEF_VARIANT_AIR) ? tef_dsp_air : tef_dsp_ssb;
-    uint16_t dsp_len = (variant == TEF_VARIANT_AIR) ? (uint16_t)TEF_DSP_AIR_LEN : (uint16_t)TEF_DSP_SSB_LEN;
+    const uint8_t *dsp;
+    uint16_t dsp_len;
+    if (variant == TEF_VARIANT_AIR) { dsp = tef_dsp_air; dsp_len = (uint16_t)TEF_DSP_AIR_LEN; }
+    else if (variant == TEF_VARIANT_SSB) { dsp = tef_dsp_ssb; dsp_len = (uint16_t)TEF_DSP_SSB_LEN; }
+    else { dsp = tef_dsp_normal; dsp_len = (uint16_t)TEF_DSP_NORMAL_LEN; }
     if (!tef6686_load_chunks(dsp, dsp_len)) return false;
     tef_delay_ms(10U);
 
@@ -294,8 +360,10 @@ static bool tef_init_variant(uint8_t variant)
     for (uint8_t i = 0U; i < TEF_INITVALS_COUNT; i++) {
         if (!tef6686_write_memory(tef_initvals[i].addr, tef_initvals[i].val)) return false;
     }
-    (void)tef6686_write_memory(0x0DB3U, 0U);
-    (void)tef6686_write_memory(0x0DD8U, 0U);
+    if (variant != TEF_VARIANT_NORMAL) {
+        (void)tef6686_write_memory(0x0DB3U, 0U);
+        (void)tef6686_write_memory(0x0DD8U, 0U);
+    }
     if (variant == TEF_VARIANT_AIR) {
         (void)tef6686_write_memory(0x0D8EU, 0x0254U);
         (void)tef6686_write_memory(0x0D8FU, 0x3880U);
