@@ -1,6 +1,7 @@
 #include "bootloader.h"
 #include "stm32l0xx.h"
 #include "driver/st7565.h"
+#include "driver/tef6686.h"
 #include "ui/graphics.h"
 
 void _init(void) {}
@@ -47,6 +48,32 @@ static void uart_hex8(uint8_t v)
     static const char hex[] = "0123456789ABCDEF";
     uart_putc(hex[(v >> 4) & 0xFU]);
     uart_putc(hex[v & 0xFU]);
+}
+static void uart_u16(uint16_t v)
+{
+    if (v >= 10000U) uart_putc((char)('0' + v / 10000U));
+    if (v >= 1000U) uart_putc((char)('0' + (v / 1000U) % 10U));
+    if (v >= 100U) uart_putc((char)('0' + (v / 100U) % 10U));
+    if (v >= 10U) uart_putc((char)('0' + (v / 10U) % 10U));
+    uart_putc((char)('0' + v % 10U));
+}
+static void uart_i16(int16_t v)
+{
+    if (v < 0) { uart_putc('-'); uart_u16((uint16_t)(-v)); }
+    else uart_u16((uint16_t)v);
+}
+static void uart_u32(uint32_t v)
+{
+    if (v >= 1000000000U) uart_putc((char)('0' + v / 1000000000U));
+    if (v >= 100000000U) uart_putc((char)('0' + (v / 100000000U) % 10U));
+    if (v >= 10000000U) uart_putc((char)('0' + (v / 10000000U) % 10U));
+    if (v >= 1000000U) uart_putc((char)('0' + (v / 1000000U) % 10U));
+    if (v >= 100000U) uart_putc((char)('0' + (v / 100000U) % 10U));
+    if (v >= 10000U) uart_putc((char)('0' + (v / 10000U) % 10U));
+    if (v >= 1000U) uart_putc((char)('0' + (v / 1000U) % 10U));
+    if (v >= 100U) uart_putc((char)('0' + (v / 100U) % 10U));
+    if (v >= 10U) uart_putc((char)('0' + (v / 10U) % 10U));
+    uart_putc((char)('0' + v % 10U));
 }
 static uint8_t uart_getc(void)
 {
@@ -837,10 +864,268 @@ static void cmd_set(const char *arg)
     uart_puts("OK\r\n");
 }
 
+/* ---------------- TEF6686 ---------------- */
+static void cmd_tefid(void)
+{
+    uint16_t id[4] = {0};
+    tef6686_bus_init();
+    bool ok = tef6686_get_cmd(0x40U, 130U, id, 4U);
+    uart_puts("TEF id ok="); uart_u8(ok ? 1U : 0U);
+    for (uint8_t i = 0U; i < 4U; i++) {
+        uart_putc(' '); uart_hex8((uint8_t)(id[i] >> 8)); uart_hex8((uint8_t)id[i]);
+    }
+    uart_puts("\r\n");
+}
+static void cmd_tefrds(void)
+{
+    uint16_t r[8] = {0};
+    tef6686_bus_init();
+    bool ok = tef6686_get_cmd(0x20U, 131U, r, 8U);
+    uart_puts("TEF rds ok="); uart_u8(ok ? 1U : 0U);
+    for (uint8_t i = 0U; i < 8U; i++) {
+        uart_putc(' '); uart_hex8((uint8_t)(r[i] >> 8)); uart_hex8((uint8_t)r[i]);
+    }
+    uart_puts("\r\n");
+}
+static void cmd_tefstate(void)
+{
+    tef6686_bus_init();
+    int16_t st = tef6686_get_state();
+    uart_puts("TEF state=");
+    if (st < 0) uart_puts("ERR"); else uart_i16(st);
+    uart_puts("\r\n");
+}
+static void cmd_tefinit(void)
+{
+    bool ok = tef6686_full_init();
+    int16_t st = tef6686_get_state();
+    uart_puts("TEF init ok="); uart_u8(ok ? 1U : 0U);
+    uart_puts(" state=");
+    if (st < 0) uart_puts("ERR"); else uart_i16(st);
+    uart_puts("\r\n");
+}
+static void cmd_teftune(const char *arg)
+{
+    uint32_t khz = 0U;
+    while (*arg >= '0' && *arg <= '9') { khz = khz * 10U + (uint32_t)(*arg - '0'); arg++; }
+    tef6686_bus_init();
+    bool ok = tef6686_set_frequency_khz(khz);
+    uart_puts("TEF tune ok="); uart_u8(ok ? 1U : 0U);
+    uart_puts(" khz="); uart_u32(khz);
+    uart_puts("\r\n");
+}
+static void cmd_tefref(const char *arg)
+{
+    uint32_t hz = 0U;
+    while (*arg >= '0' && *arg <= '9') { hz = hz * 10U + (uint32_t)(*arg - '0'); arg++; }
+    tef6686_bus_init();
+    bool ok = tef6686_set_ref_clock(hz);
+    int16_t st = tef6686_get_state();
+    uart_puts("TEF ref ok="); uart_u8(ok ? 1U : 0U);
+    uart_puts(" hz="); uart_u32(hz);
+    uart_puts(" state=");
+    if (st < 0) uart_puts("ERR"); else uart_i16(st);
+    uart_puts("\r\n");
+}
+static void cmd_tefvol(const char *arg)
+{
+    int16_t v = 0;
+    while (*arg >= '0' && *arg <= '9') { v = (int16_t)(v * 10 + (int16_t)(*arg - '0')); arg++; }
+    tef6686_bus_init();
+    bool ok = tef6686_set_volume(v);
+    uart_puts("TEF vol ok="); uart_u8(ok ? 1U : 0U);
+    uart_puts(" vol="); uart_i16(v);
+    uart_puts("\r\n");
+}
+static void cmd_tefstat(void)
+{
+    uint16_t q[7] = {0};
+    uint16_t status = 0U;
+    tef6686_bus_init();
+    bool okq = tef6686_get_quality(q);
+    bool oks = tef6686_get_status(&status);
+    uart_puts("TEF stat q="); uart_u8(okq ? 1U : 0U);
+    for (uint8_t i = 0U; i < 7U; i++) {
+        uart_putc(' '); uart_i16((int16_t)q[i]);
+    }
+    uart_puts(" st="); uart_u8(oks ? 1U : 0U);
+    uart_putc(' '); uart_hex8((uint8_t)(status >> 8)); uart_hex8((uint8_t)status);
+    uart_puts("\r\n");
+}
+
+/* ---------------- Pin monitor for encoder discovery ---------------- */
+typedef struct { GPIO_TypeDef *port; uint8_t pin; const char *name; } monpin_t;
+static const monpin_t mon_pins[] = {
+    { GPIOA, 0U, "PA0" }, { GPIOA, 4U, "PA4" }, { GPIOA, 6U, "PA6" },
+    { GPIOA, 8U, "PA8" }, { GPIOA, 11U, "PA11" }, { GPIOA, 12U, "PA12" },
+    { GPIOA, 15U, "PA15" }, { GPIOB, 0U, "PB0" }, { GPIOB, 1U, "PB1" },
+    { GPIOB, 2U, "PB2" }, { GPIOB, 3U, "PB3" }, { GPIOB, 4U, "PB4" },
+    { GPIOB, 5U, "PB5" }, { GPIOB, 8U, "PB8" }, { GPIOB, 9U, "PB9" },
+    { GPIOB, 12U, "PB12" }, { GPIOB, 13U, "PB13" }, { GPIOB, 14U, "PB14" },
+    { GPIOB, 15U, "PB15" }, { GPIOC, 13U, "PC13" },
+};
+#define MON_PIN_COUNT (sizeof(mon_pins) / sizeof(mon_pins[0]))
+
+static void systick_init_ms(void)
+{
+    SysTick->LOAD = 15999U;
+    SysTick->VAL = 0U;
+    SysTick->CTRL = 5U; /* ENABLE | CLKSOURCE (processor clock) */
+}
+static void wait_ms_1(void)
+{
+    while ((SysTick->CTRL & (1UL << 16)) == 0U) {}
+}
+
+static void cmd_mon(const char *arg)
+{
+    uint32_t secs = 10U;
+    if (*arg >= '0' && *arg <= '9') {
+        secs = 0U;
+        while (*arg >= '0' && *arg <= '9') { secs = secs * 10U + (uint32_t)(*arg - '0'); arg++; }
+        if (secs == 0U) secs = 1U;
+        if (secs > 60U) secs = 60U;
+    }
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN | RCC_IOPENR_GPIOCEN;
+    for (uint8_t i = 0U; i < MON_PIN_COUNT; i++) {
+        const monpin_t *p = &mon_pins[i];
+        uint32_t shift = (uint32_t)p->pin * 2U;
+        p->port->MODER = (p->port->MODER & ~(3UL << shift));
+        p->port->PUPDR = (p->port->PUPDR & ~(3UL << shift)) | (1UL << shift);
+    }
+    uint8_t prev[MON_PIN_COUNT];
+    for (uint8_t i = 0U; i < MON_PIN_COUNT; i++)
+        prev[i] = (mon_pins[i].port->IDR & (1UL << mon_pins[i].pin)) ? 1U : 0U;
+    uart_puts("MON start (");
+    uart_u32(secs);
+    uart_puts("s)\r\n");
+    systick_init_ms();
+    for (uint32_t t = 0U; t < secs * 1000U; t++) {
+        for (uint8_t i = 0U; i < MON_PIN_COUNT; i++) {
+            uint8_t v = (mon_pins[i].port->IDR & (1UL << mon_pins[i].pin)) ? 1U : 0U;
+            if (v != prev[i]) {
+                prev[i] = v;
+                uart_puts(mon_pins[i].name);
+                uart_puts("=");
+                uart_u8(v);
+                uart_puts(" t=");
+                uart_u32(t);
+                uart_puts("\r\n");
+            }
+        }
+        wait_ms_1();
+    }
+    SysTick->CTRL = 0U;
+    uart_puts("MON done\r\n");
+}
+
+/* ---------------- Simple radio UI ---------------- */
+static void ui_input_pu(GPIO_TypeDef *port, uint8_t pin)
+{
+    uint32_t shift = (uint32_t)pin * 2U;
+    port->MODER = (port->MODER & ~(3UL << shift));
+    port->PUPDR = (port->PUPDR & ~(3UL << shift)) | (1UL << shift);
+}
+static uint8_t ui_read(GPIO_TypeDef *port, uint8_t pin)
+{
+    return (port->IDR & (1UL << pin)) ? 1U : 0U;
+}
+static const int8_t enc_table[16] = {
+    0, -1, 1, 0,
+    1, 0, 0, -1,
+    -1, 0, 0, 1,
+    0, 1, -1, 0
+};
+static void ui_draw(uint32_t freq_khz, int16_t vol, bool muted, bool step10k, int16_t level)
+{
+    ST7565_FillScreen(0x00U);
+    PrintSmall(2, 6, "FM");
+    if (muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
+    else PrintSmallEx(126, 6, POS_R, C_FILL, "VOL %d", (int)vol);
+    char fs[8];
+    uint32_t mhz = freq_khz / 1000U;
+    uint32_t frac = (freq_khz % 1000U) / 10U;
+    fs[0] = (char)('0' + (mhz / 100U) % 10U);
+    fs[1] = (char)('0' + (mhz / 10U) % 10U);
+    fs[2] = (char)('0' + mhz % 10U);
+    fs[3] = '.';
+    fs[4] = (char)('0' + (frac / 10U) % 10U);
+    fs[5] = (char)('0' + frac % 10U);
+    fs[6] = '\0';
+    PrintBiggestDigitsEx(64, 20, POS_C, C_FILL, "%s", fs);
+    PrintSmallEx(64, 38, POS_C, C_FILL, "MHz");
+    PrintSmall(2, 54, step10k ? "STEP 10k" : "STEP 100k");
+    if (level > -200) PrintSmallEx(126, 54, POS_R, C_FILL, "L %d", (int)(level / 10));
+    ST7565_Blit();
+}
+static void cmd_ui(void)
+{
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN;
+    ui_input_pu(GPIOB, 12U); ui_input_pu(GPIOB, 13U); /* encoder 1: freq */
+    ui_input_pu(GPIOA, 8U);  ui_input_pu(GPIOB, 15U); /* encoder 2: volume */
+    ui_input_pu(GPIOB, 14U); ui_input_pu(GPIOA, 11U); /* buttons */
+    uint32_t freq = 104800U;
+    int16_t vol = 65;
+    bool muted = false;
+    bool step10k = false;
+    int16_t level = 0;
+    ST7565_Init();
+    tef6686_bus_init();
+    if (tef6686_get_state() < 2) (void)tef6686_full_init();
+    (void)tef6686_set_mute(false);
+    (void)tef6686_set_volume(vol);
+    (void)tef6686_set_frequency_khz(freq);
+    uint8_t p1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
+    uint8_t p2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
+    uint8_t b1 = ui_read(GPIOB,14U);
+    uint8_t b2 = ui_read(GPIOA,11U);
+    int8_t acc1 = 0, acc2 = 0;
+    uint32_t t_ms = 0U, lvl_ms = 0U, b1_ms = 0U, b2_ms = 0U;
+    /* drain pending UART byte so we don't exit immediately */
+    while ((USART1->ISR & USART_ISR_RXNE) != 0U) (void)USART1->RDR;
+    systick_init_ms();
+    ui_draw(freq, vol, muted, step10k, level);
+    for (;;) {
+        wait_ms_1();
+        t_ms++;
+        if ((USART1->ISR & USART_ISR_RXNE) != 0U) { (void)USART1->RDR; break; }
+        bool changed = false;
+        uint8_t n1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
+        if (n1 != p1) {
+            acc1 = (int8_t)(acc1 + enc_table[(p1 << 2) | n1]);
+            p1 = n1;
+            if (acc1 >= 4) { acc1 -= 4; int32_t f = (int32_t)freq + (step10k ? 10 : 100); if (f > 108000) f = 108000; freq = (uint32_t)f; (void)tef6686_set_frequency_khz(freq); changed = true; }
+            else if (acc1 <= -4) { acc1 += 4; int32_t f = (int32_t)freq - (step10k ? 10 : 100); if (f < 87500) f = 87500; freq = (uint32_t)f; (void)tef6686_set_frequency_khz(freq); changed = true; }
+        }
+        uint8_t n2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
+        if (n2 != p2) {
+            acc2 = (int8_t)(acc2 + enc_table[(p2 << 2) | n2]);
+            p2 = n2;
+            if (acc2 >= 4) { acc2 -= 4; vol += 5; if (vol > 100) vol = 100; if (muted) { muted = false; (void)tef6686_set_mute(false); } (void)tef6686_set_volume(vol); changed = true; }
+            else if (acc2 <= -4) { acc2 += 4; vol -= 5; if (vol < 0) vol = 0; if (muted) { muted = false; (void)tef6686_set_mute(false); } (void)tef6686_set_volume(vol); changed = true; }
+        }
+        uint8_t nb1 = ui_read(GPIOB,14U);
+        if (nb1 != b1) { b1 = nb1; if (nb1 == 0U && t_ms - b1_ms > 30U) { b1_ms = t_ms; muted = !muted; (void)tef6686_set_mute(muted); changed = true; } }
+        uint8_t nb2 = ui_read(GPIOA,11U);
+        if (nb2 != b2) { b2 = nb2; if (nb2 == 0U && t_ms - b2_ms > 30U) { b2_ms = t_ms; step10k = !step10k; changed = true; } }
+        if (t_ms - lvl_ms >= 500U) {
+            lvl_ms = t_ms;
+            uint16_t q[7] = {0};
+            if (tef6686_get_quality(q)) {
+                int16_t lv = (int16_t)q[1];
+                if (lv != level) { level = lv; changed = true; }
+            }
+        }
+        if (changed) ui_draw(freq, vol, muted, step10k, level);
+    }
+    SysTick->CTRL = 0U;
+    uart_puts("UI exit\r\n");
+}
+
 /* ---------------- Shell ---------------- */
 static void cmd_help(void)
 {
-    uart_puts("commands: help, pins, spi, i2c, disp [0..9], demo, contrast <0..15>, spimode <0|3>, set <pin> <0|1|z>, boot\r\n");
+    uart_puts("commands: help, pins, spi, i2c, disp [0..9], demo, contrast <0..15>, spimode <0|3>, set <pin> <0|1|z>, tefstate, tefinit, teftune <khz>, tefvol <0..100>, tefstat, tefid, tefrds, tefref <hz>, mon [sec], ui, boot\r\n");
 }
 
 int main(void)
@@ -848,6 +1133,7 @@ int main(void)
     usart1_init();
     delay_cycles(100000U);
     uart_puts("\r\nMAG662 SHELL READY\r\n");
+    cmd_ui(); /* start radio UI; any UART byte exits to shell */
     char line[64];
     for (;;) {
         uart_puts("> ");
@@ -878,10 +1164,20 @@ int main(void)
         else if (str_eq(line, "oldzero")) cmd_oldzero();
         else if (str_eq(line, "dcscan")) cmd_dcscan();
         else if (str_eq(line, "dcpa2")) cmd_dcpa2();
+        else if (str_eq(line, "tefstate") || str_eq(line, "tef")) cmd_tefstate();
+        else if (str_eq(line, "tefinit")) cmd_tefinit();
+        else if (str_eq(line, "tefstat")) cmd_tefstat();
+        else if (str_eq(line, "tefid")) cmd_tefid();
+        else if (str_eq(line, "tefrds")) cmd_tefrds();
+        else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='r' && line[4]=='e' && line[5]=='f' && line[6]==' ') cmd_tefref(&line[7]);
+        else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='v' && line[4]=='o' && line[5]=='l' && line[6]==' ') cmd_tefvol(&line[7]);
+        else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='t' && line[4]=='u' && line[5]=='n' && line[6]=='e' && line[7]==' ') cmd_teftune(&line[8]);
         else if (line[0]=='c' && line[1]=='o' && line[2]=='n' && line[3]=='t' && line[4]=='r' && line[5]=='a' && line[6]=='s' && line[7]=='t' && line[8]==' ') cmd_contrast(&line[9]);
         else if (line[0]=='s' && line[1]=='e' && line[2]=='t' && line[3]==' ') cmd_set(&line[5]);
         else if (str_eq(line, "spimode 3")) { disp_spi_mode3 = 1U; uart_puts("SPI mode 3\r\n"); }
         else if (str_eq(line, "spimode 0")) { disp_spi_mode3 = 0U; uart_puts("SPI mode 0\r\n"); }
+        else if (line[0]=='m' && line[1]=='o' && line[2]=='n' && (line[3]=='\0' || line[3]==' ')) cmd_mon(line[3]==' ' ? &line[4] : "");
+        else if (str_eq(line, "ui")) cmd_ui();
         else if (str_eq(line, "boot")) { uart_puts("jump bootloader\r\n"); bootloader_jump(); }
         else if (line[0] == '\0') { /* ignore */ }
         else uart_puts("ERR unknown\r\n");

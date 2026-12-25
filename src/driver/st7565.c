@@ -7,8 +7,8 @@
 #define LCD_POLL_LIMIT 100000u
 #define ST7565_CMD_SET_START_LINE 0x40
 
-#define PIN_CS_PIN   2U
-#define PIN_A0_PIN   4U
+/* Confirmed pinout: SCK=PA5, MOSI=PA7, CS tied low, DC=PA2, RST=PA1, BL=PA3 */
+#define PIN_A0_PIN   2U
 #define PIN_RST_PIN  1U
 #define PIN_BL_PIN   3U
 
@@ -18,7 +18,8 @@ bool gRedrawScreen = true;
 bool gSuppressDisplayUpdates = false;
 uint32_t gLastRender;
 
-static uint8_t lcd_contrast = 8U;
+#define ST7565_EV_BASE 20U
+static uint8_t lcd_contrast = 0U;
 
 static void delay_ms(uint32_t ms)
 {
@@ -52,7 +53,6 @@ static void SPI_Init(void)
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
     RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
 
-    gpio_out_pin(PIN_CS_PIN, 1U);
     gpio_out_pin(PIN_A0_PIN, 0U);
     gpio_out_pin(PIN_RST_PIN, 1U);
     gpio_out_pin(PIN_BL_PIN, 1U); /* backlight on */
@@ -74,15 +74,14 @@ static bool waitIdle(void)
     return false;
 }
 
+/* CS is hardwired to GND on the board. */
 static bool CS_Assert(void)
 {
-    GPIOA->BSRR = (1UL << (PIN_CS_PIN + 16U));
     return true;
 }
 
 static void CS_Release(void)
 {
-    GPIOA->BSRR = (1UL << PIN_CS_PIN);
 }
 
 static void A0_Set(void) { GPIOA->BSRR = (1UL << PIN_A0_PIN); }
@@ -123,7 +122,7 @@ static bool selectColumnAndLine(uint8_t column, uint8_t line) {
 // Внутренняя отправка строки (CS должен быть уже выставлен)
 // ---------------------------------------------------------------------------
 static bool FlushLine(uint8_t line) {
-  if (!selectColumnAndLine(4, line))
+  if (!selectColumnAndLine(0, line))
     return false;
   A0_Set();
   const uint8_t *src = gFrameBuffer[line];
@@ -151,7 +150,7 @@ void ST7565_DrawLine(const unsigned int Column, const unsigned int Line,
                      const uint8_t *pBitmap, const unsigned int Size) {
   if (!CS_Assert())
     return;
-  if (!selectColumnAndLine(Column + 4, Line)) {
+  if (!selectColumnAndLine(Column, Line)) {
     CS_Release();
     return;
   }
@@ -259,7 +258,7 @@ static void send_init_cmds(void) {
   for (uint8_t i = 0; i < sizeof(init_cmds); i++)
     ST7565_WriteByte(init_cmds[i]);
   ST7565_WriteByte(ST7565_CMD_SET_EV);
-  ST7565_WriteByte((uint8_t)(23U + lcd_contrast));
+  ST7565_WriteByte((uint8_t)(ST7565_EV_BASE + lcd_contrast));
 }
 
 void ST7565_Init(void) {
@@ -268,9 +267,9 @@ void ST7565_Init(void) {
 
   if (!CS_Assert())
     return;
-  static const uint8_t init_old[] = {
-    0xE2U, 0xAEU, 0x40U, 0xA0U, 0xA6U, 0xA2U, 0xC0U, 0x25U,
-    0x81U, 0x20U, 0x2FU, 0xF8U, 0x00U, 0xAFU
+  uint8_t init_old[] = {
+    0xE2U, 0xAEU, 0x40U, 0xA0U, 0xA6U, 0xA2U, 0xC8U, 0x25U,
+    0x81U, (uint8_t)(ST7565_EV_BASE + lcd_contrast), 0x2FU, 0xF8U, 0x00U, 0xAFU
   };
   for (uint8_t i = 0; i < sizeof(init_old); i++) ST7565_WriteByte(init_old[i]);
   delay_ms(20);
@@ -289,9 +288,10 @@ void ST7565_Init(void) {
 }
 
 void ST7565_SetContrast(uint8_t contrast) {
+  lcd_contrast = contrast;
   if (!CS_Assert())
     return;
   ST7565_WriteByte(ST7565_CMD_SET_EV);
-  ST7565_WriteByte((uint8_t)(23U + contrast));
+  ST7565_WriteByte((uint8_t)(ST7565_EV_BASE + contrast));
   CS_Release();
 }

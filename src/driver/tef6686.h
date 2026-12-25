@@ -1,0 +1,33 @@
+#ifndef TEF6686_H
+#define TEF6686_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+/* TEF6686 7-bit I2C address */
+#define TEF6686_I2C_ADDR 0x64U
+
+/* Modules */
+#define TEF_MOD_FM      0x20U
+#define TEF_MOD_AM      0x21U
+#define TEF_MOD_AUDIO   0x30U
+#define TEF_MOD_SYSTEM  0x40U
+
+void tef6686_bus_init(void);
+bool tef6686_write_raw(const uint8_t *buf, uint8_t len);
+
+bool tef6686_set_cmd(uint8_t module, uint8_t cmd, const uint16_t *params, uint8_t nparams);
+bool tef6686_get_cmd(uint8_t module, uint8_t cmd, uint16_t *out, uint8_t nparams);
+
+int16_t tef6686_get_state(void);
+bool tef6686_load_dsp_init(void);
+bool tef6686_full_init(void);
+
+bool tef6686_set_ref_clock(uint32_t hz);
+bool tef6686_set_frequency_khz(uint32_t khz);
+bool tef6686_get_quality(uint16_t q[7]);
+bool tef6686_get_status(uint16_t *status);
+bool tef6686_set_volume(int16_t volume);
+bool tef6686_set_mute(bool mute);
+
+#endif

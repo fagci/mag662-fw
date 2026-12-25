@@ -26,6 +26,7 @@ MAIN ?= $(SRC_DIR)/main.c
 C_SOURCES := $(MAIN) \
              $(SRC_DIR)/bootloader.c \
              $(SRC_DIR)/driver/st7565.c \
+             $(SRC_DIR)/driver/tef6686.c \
              $(SRC_DIR)/ui/graphics.c \
              $(CMSIS_DEVICE_DIR)/Source/Templates/system_stm32l0xx.c
 
