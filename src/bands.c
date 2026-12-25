@@ -34,6 +34,9 @@ static const Band BANDS[] = {
     { "FM",   87500U, 108000U, 100U, BAND_MODE_FM },
     /* Air band (AM via VHF patch) */
     { "AIR",  118000U, 136000U, 25U, BAND_MODE_AIR },
+    /* Narrow FM VHF service bands */
+    { "2m",   144000U, 146000U, 25U, BAND_MODE_NFM },
+    { "MAR",  156000U, 163000U, 25U, BAND_MODE_NFM },
 };
 #define BAND_COUNT ((uint8_t)(sizeof(BANDS) / sizeof(BANDS[0])))
 
@@ -53,6 +56,7 @@ const char *band_mode_name(uint8_t mode)
     case BAND_MODE_USB: return "USB";
     case BAND_MODE_FM:  return "FM";
     case BAND_MODE_AIR: return "AIR";
+    case BAND_MODE_NFM: return "NFM";
     default:            return "?";
     }
 }
@@ -62,6 +66,10 @@ uint32_t band_default_freq(uint8_t index)
     if (index >= BAND_COUNT) return BANDS[BAND_COUNT - 1U].start_khz;
     if (BANDS[index].mode == BAND_MODE_FM) return 104800U;
     if (BANDS[index].mode == BAND_MODE_AIR) return 121500U;
+    if (BANDS[index].mode == BAND_MODE_NFM) {
+        if (BANDS[index].start_khz == 144000U) return 145500U;
+        return 156800U;
+    }
     return BANDS[index].start_khz;
 }
 

@@ -1105,6 +1105,7 @@ static bool ui_apply_tune(void)
     const Band *b = band_at(g_radio.band);
     if (b->mode == BAND_MODE_FM) return tef6686_tune_fm(g_radio.freq);
     if (b->mode == BAND_MODE_AIR) return tef6686_tune_air(g_radio.freq);
+    if (b->mode == BAND_MODE_NFM) return tef6686_tune_nfm(g_radio.freq);
     if (b->mode == BAND_MODE_AM) {
         if (g_radio.sam) return tef6686_tune_am_sam(g_radio.freq);
         return tef6686_tune_am(g_radio.freq);
@@ -1168,7 +1169,7 @@ static void ui_fmt_freq(uint32_t khz, uint8_t mode, char *out)
         out[4] = (char)('0' + (frac / 10U) % 10U);
         out[5] = (char)('0' + frac % 10U);
         out[6] = '\0';
-    } else if (mode == BAND_MODE_AIR) {
+    } else if (mode == BAND_MODE_AIR || mode == BAND_MODE_NFM) {
         uint32_t mhz = khz / 1000U;
         uint32_t frac = khz % 1000U;
         out[0] = (char)('0' + (mhz / 100U) % 10U);
@@ -1205,6 +1206,7 @@ static bool ui_scan_is_station(const uint16_t q[7], uint8_t mode)
     uint16_t co = q[3];
     if (mode == BAND_MODE_FM) return level > 180 && noise < 280U && co < 250U;
     if (mode == BAND_MODE_AIR) return level > 120 && noise < 280U && co < 250U;
+    if (mode == BAND_MODE_NFM) return level > 100 && noise < 300U && co < 280U;
     if (mode == BAND_MODE_AM) return level > 100 && noise < 300U && co < 280U;
     return level > 100 && noise < 300U && co < 280U;
 }
@@ -1238,6 +1240,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     const Band *b = band_at(g_radio.band);
     ST7565_FillScreen(0x00U);
     if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
+    else if (b->mode == BAND_MODE_NFM) PrintSmall(2, 6, "%s NFM", b->name);
     else if (b->mode == BAND_MODE_AM) PrintSmall(2, 6, "%s %s", b->name, g_radio.sam ? "SAM" : "AM");
     else {
         const char *mn = band_mode_name(b->mode);
@@ -1267,7 +1270,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     char fs[8];
     ui_fmt_freq(g_radio.freq, b->mode, fs);
     PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", fs);
-    PrintSmallEx(64, 38, POS_C, C_FILL, (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) ? "MHz" : "kHz");
+    PrintSmallEx(64, 38, POS_C, C_FILL, (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR || b->mode == BAND_MODE_NFM) ? "MHz" : "kHz");
     if (level > -200) PrintSmallEx(126, 38, POS_R, C_FILL, "L %d", (int)(level / 10));
     /* bottom quarter: four button labels (32 px each) */
     PrintSmallEx(16, 52, POS_C, C_FILL, "PREV");
@@ -1323,6 +1326,7 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
     uint32_t settle = 50U;
     if (b->mode == BAND_MODE_FM) settle = 80U;
     else if (b->mode == BAND_MODE_AIR) settle = 40U;
+    else if (b->mode == BAND_MODE_NFM) settle = 40U;
     else if (b->mode == BAND_MODE_LSB || b->mode == BAND_MODE_USB) settle = 30U;
     ui_scanning = true;
     bool armed = false;

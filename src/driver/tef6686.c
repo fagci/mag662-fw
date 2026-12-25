@@ -187,6 +187,7 @@ static bool tef6686_load_chunks(const uint8_t *data, uint16_t len)
 static bool s_variant_known;
 static uint8_t s_variant;
 static bool s_sam;
+static bool s_air_nfm;
 static uint8_t s_volume = 65U;
 static bool s_muted;
 static bool s_patch_ssb;
@@ -204,6 +205,7 @@ bool tef6686_write_memory(uint16_t addr, uint16_t val)
     return true;
 }
 
+#if ENABLE_MPX_SPECTRUM
 static bool tef_write_mem_fast(uint16_t addr, uint16_t val)
 {
     uint8_t cmd[9] = {
@@ -213,6 +215,7 @@ static bool tef_write_mem_fast(uint16_t addr, uint16_t val)
     };
     return i2c1_write(TEF6686_I2C_ADDR, cmd, 9U);
 }
+#endif
 
 bool tef6686_patch_mode(bool ssb)
 {
@@ -240,18 +243,29 @@ bool tef6686_patch_mode(bool ssb)
     return true;
 }
 
-static bool tef_patch_mode_air(void)
+static bool ensure_variant(uint8_t variant);
+
+static bool tef_patch_mode_air(bool nfm)
 {
     const uint16_t off = 0x3FFFU;
+    const uint16_t detector = 0x421DU;
     const uint16_t entries[4][2] = {
-        { 29U, off }, { 36U, off }, { 33U, off }, { 29U, off }
+        { 29U, off }, { 36U, nfm ? detector : off }, { 33U, off }, { 29U, off }
     };
     for (uint8_t i = 0U; i < 4U; i++) {
         if (!tef6686_write_memory((uint16_t)(0x0EA0U + entries[i][0]), entries[i][1]))
             return false;
     }
+    s_air_nfm = nfm;
     s_patch_known = true;
     return true;
+}
+
+static bool ensure_air_nfm(bool nfm)
+{
+    if (!ensure_variant(TEF_VARIANT_AIR)) return false;
+    if (s_air_nfm == nfm) return true;
+    return tef_patch_mode_air(nfm);
 }
 
 static uint16_t s_fm_record[2];
@@ -351,6 +365,7 @@ static bool tef_init_variant(uint8_t variant)
 {
     tef_filters_reset();
     s_sam = false;
+    s_air_nfm = false;
     tef6686_bus_init();
     tef_delay_ms(50U);
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
@@ -399,7 +414,7 @@ static bool tef_init_variant(uint8_t variant)
     if (variant == TEF_VARIANT_SSB) {
         if (!tef6686_patch_mode(true)) return false;
     } else if (variant == TEF_VARIANT_AIR) {
-        if (!tef_patch_mode_air()) return false;
+        if (!tef_patch_mode_air(false)) return false;
     }
     int16_t st = tef6686_get_state();
     if (st < 0) return false;
@@ -518,6 +533,7 @@ bool tef6686_tune_ssb_mode(uint32_t khz, uint8_t mode)
     if (s_sam) {
         if (!tef6686_write_memory(0x0803U, 0U)) return false;
         s_sam = false;
+    s_air_nfm = false;
     }
     int32_t station = (int32_t)khz * 1000;
     bool usb = true;
@@ -545,9 +561,21 @@ bool tef6686_tune_ssb(uint32_t khz, bool usb)
     return tef6686_tune_ssb_mode(khz, usb ? 1U : 0U);
 }
 
+bool tef6686_tune_nfm(uint32_t khz)
+{
+    if (!ensure_air_nfm(true)) return false;
+    uint32_t fine = (khz % 10U) * 10U;
+    uint16_t ps1[2] = { 5U, (uint16_t)(16384U + fine) };
+    if (!tef6686_set_cmd(TEF_MOD_AM, 1U, ps1, 2U)) return false;
+    uint16_t ps2[2] = { 5U, 16384U };
+    if (!tef6686_set_cmd(TEF_MOD_AM, 1U, ps2, 2U)) return false;
+    uint16_t pt[2] = { 1U, (uint16_t)(khz / 10U) };
+    return tef6686_set_cmd(TEF_MOD_AM, 1U, pt, 2U);
+}
+
 bool tef6686_tune_air(uint32_t khz)
 {
-    if (!ensure_variant(TEF_VARIANT_AIR)) return false;
+    if (!ensure_air_nfm(false)) return false;
     uint32_t part = khz % 25U;
     uint32_t rest = (part == 8U) ? 83U : (part == 17U) ? 167U : part * 10U;
     uint32_t total = (khz - part) * 10U + rest;

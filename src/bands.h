@@ -9,7 +9,8 @@ typedef enum {
     BAND_MODE_LSB,
     BAND_MODE_USB,
     BAND_MODE_FM,
-    BAND_MODE_AIR
+    BAND_MODE_AIR,
+    BAND_MODE_NFM
 } BandMode;
 
 typedef struct {
