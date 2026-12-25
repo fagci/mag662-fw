@@ -1175,6 +1175,19 @@ static void ui_fmt_freq(uint32_t khz, uint8_t mode, char *out)
     }
 }
 
+static bool ui_scanning;
+
+static bool ui_scan_is_station(const uint16_t q[7], uint8_t mode)
+{
+    int16_t level = (int16_t)q[1];
+    uint16_t noise = q[2];
+    uint16_t co = q[3];
+    if (mode == BAND_MODE_FM) return level > 180 && noise < 280U && co < 250U;
+    if (mode == BAND_MODE_AIR) return level > 120 && noise < 280U && co < 250U;
+    if (mode == BAND_MODE_AM) return level > 100 && noise < 300U && co < 280U;
+    return level > 100 && noise < 300U && co < 280U;
+}
+
 static uint16_t ui_batt_mv(void)
 {
     uint16_t vref = adc_read_ch(17U);
@@ -1205,7 +1218,8 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     ST7565_FillScreen(0x00U);
     if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
     else PrintSmall(2, 6, "%s %s", b->name, band_mode_name(b->mode));
-    if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
+    if (ui_scanning) PrintSmallEx(126, 6, POS_R, C_FILL, "SCAN");
+    else if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
     else PrintSmallEx(126, 6, POS_R, C_FILL, "V%d", (int)g_radio.volume);
     ui_draw_battery(batt_mv);
     if (batt_mv > 0U) {
@@ -1267,6 +1281,69 @@ typedef struct {
     bool long_done;
 } UiButton;
 
+static UiButton buttons[6];
+
+static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
+{
+    const Band *b = band_at(g_radio.band);
+    uint32_t step = b->step_khz;
+    if (step == 0U) step = 1U;
+    uint32_t origin = g_radio.freq;
+    uint32_t f = origin;
+    uint32_t span = (b->end_khz - b->start_khz) / step + 1U;
+    uint32_t settle = 50U;
+    if (b->mode == BAND_MODE_FM) settle = 80U;
+    else if (b->mode == BAND_MODE_AIR) settle = 40U;
+    else if (b->mode == BAND_MODE_LSB || b->mode == BAND_MODE_USB) settle = 30U;
+    ui_scanning = true;
+    bool armed = false;
+    bool abort = false;
+    bool found = false;
+    for (uint32_t n = 0U; n < span; n++) {
+        int32_t nf = (int32_t)f + (int32_t)dir * (int32_t)step;
+        if (nf > (int32_t)b->end_khz) nf = (int32_t)b->start_khz;
+        else if (nf < (int32_t)b->start_khz) nf = (int32_t)b->end_khz;
+        f = (uint32_t)nf;
+        g_radio.freq = f;
+        (void)ui_apply_tune();
+        for (uint32_t w = 0U; w < settle; w++) {
+            wait_ms_1();
+            (*t_ms)++;
+            if ((USART1->ISR & USART_ISR_RXNE) != 0U) { abort = true; break; }
+            bool any_low = false;
+            for (uint8_t i = 0U; i < 6U; i++) {
+                if (ui_read(buttons[i].port, buttons[i].pin) == 0U) any_low = true;
+            }
+            if (!armed) { if (!any_low) armed = true; }
+            else if (any_low) { abort = true; break; }
+        }
+        if (abort) break;
+        uint16_t q[7] = {0};
+        bool ok = (b->mode == BAND_MODE_FM) ? tef6686_get_quality(q) : tef6686_get_quality_am(q);
+        if (ok) {
+            *level = (int16_t)q[1];
+            if (ui_scan_is_station(q, b->mode)) { found = true; break; }
+        }
+        ui_draw(*level, batt_mv);
+    }
+    ui_scanning = false;
+    if (found || abort) {
+        g_radio.freq = f;
+        g_radio.band_freq[g_radio.band] = f;
+        state_mark_band(g_radio.band, *t_ms);
+    } else {
+        g_radio.freq = origin;
+    }
+    (void)ui_apply_all();
+    for (uint8_t i = 0U; i < 6U; i++) {
+        uint8_t v = ui_read(buttons[i].port, buttons[i].pin);
+        buttons[i].prev = v;
+        buttons[i].long_done = (v == 0U);
+    }
+    ui_draw(*level, batt_mv);
+    return found;
+}
+
 static void cmd_ui(void)
 {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN;
@@ -1288,15 +1365,15 @@ static void cmd_ui(void)
     uint16_t batt_mv = ui_batt_mv();
     uint8_t p1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
     uint8_t p2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
-    UiButton buttons[6] = {
-        { GPIOB, 14U, 1U, 0U, false }, /* left encoder push: short next band, long prev */
-        { GPIOA, 11U, 1U, 0U, false }, /* right encoder push: short mute, long step */
-        { GPIOA, 15U, 1U, 0U, false }, /* PREV */
-        { GPIOB, 3U,  1U, 0U, false }, /* NEXT */
-        { GPIOB, 4U,  1U, 0U, false }, /* BW */
-        { GPIOB, 5U,  1U, 0U, false }, /* STEP */
-    };
-    for (uint8_t i = 0U; i < 6U; i++) buttons[i].prev = ui_read(buttons[i].port, buttons[i].pin);
+    static const uint8_t bports[6] = { 1U, 0U, 0U, 1U, 1U, 1U };
+    static const uint8_t bpins[6] = { 14U, 11U, 15U, 3U, 4U, 5U };
+    for (uint8_t i = 0U; i < 6U; i++) {
+        buttons[i].port = bports[i] ? GPIOB : GPIOA;
+        buttons[i].pin = bpins[i];
+        buttons[i].prev = ui_read(buttons[i].port, buttons[i].pin);
+        buttons[i].down = 0U;
+        buttons[i].long_done = false;
+    }
     int8_t acc1 = 0, acc2 = 0;
     uint32_t t_ms = 0U, lvl_ms = 0U;
     while ((USART1->ISR & USART_ISR_RXNE) != 0U) (void)USART1->RDR;
@@ -1361,6 +1438,14 @@ static void cmd_ui(void)
                     } else if (i == 1U) { /* right encoder push long: fine step */
                         g_radio.step_fine = !g_radio.step_fine;
                         state_mark_global(t_ms);
+                        changed = true;
+                    } else if (i == 2U) { /* PA15 long: scan down */
+                        (void)ui_do_scan(-1, &t_ms, &level, batt_mv);
+                        v = ui_read(buttons[i].port, buttons[i].pin);
+                        changed = true;
+                    } else if (i == 3U) { /* PB3 long: scan up */
+                        (void)ui_do_scan(1, &t_ms, &level, batt_mv);
+                        v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
                     }
                 }
