@@ -173,7 +173,8 @@ static bool tef6686_load_chunks(const uint8_t *data, uint16_t len)
             tef_delay_ms(delay);
         } else {
             if (!i2c1_write(TEF6686_I2C_ADDR, &data[pos], chunk_len)) return false;
-            tef_delay_ms(2U);
+            if (chunk_len > 0U && data[pos] == 0x1CU) tef_delay_ms(50U);
+            else tef_delay_ms(2U);
             pos = (uint16_t)(pos + chunk_len);
         }
     }
@@ -201,6 +202,16 @@ bool tef6686_write_memory(uint16_t addr, uint16_t val)
     if (!i2c1_write(TEF6686_I2C_ADDR, cmd, 9U)) return false;
     tef_delay_ms(2U);
     return true;
+}
+
+static bool tef_write_mem_fast(uint16_t addr, uint16_t val)
+{
+    uint8_t cmd[9] = {
+        0xFAU, 0x02U, 0x01U, 0x00U, 0x00U,
+        (uint8_t)(addr >> 8), (uint8_t)addr,
+        (uint8_t)(val >> 8), (uint8_t)val
+    };
+    return i2c1_write(TEF6686_I2C_ADDR, cmd, 9U);
 }
 
 bool tef6686_patch_mode(bool ssb)
@@ -344,7 +355,7 @@ static bool tef_init_variant(uint8_t variant)
     tef_delay_ms(50U);
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
     if (!tef6686_write_raw(rst, 5U)) return false;
-    tef_delay_ms(10U);
+    tef_delay_ms(100U);
     const uint8_t *dsp;
     uint16_t dsp_len;
     if (variant == TEF_VARIANT_AIR) { dsp = tef_dsp_air; dsp_len = (uint16_t)TEF_DSP_AIR_LEN; }
@@ -396,8 +407,33 @@ static bool tef_init_variant(uint8_t variant)
     uint16_t mode[1] = { 0U };
     (void)tef6686_set_cmd(TEF_MOD_SYSTEM, 1U, mode, 1U);
 
+    /* FM / audio init table from PE5PVB tuner_init_tab */
+    uint16_t fm_lvlstep[7] = { 0xFFFFU, 0xFFFFU, 0xFFFFU, 0xFFFFU, 0xFFFCU, 0xFFF8U, 0x0000U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x26U, fm_lvlstep, 7U);
+    uint16_t fm_hcmax[3] = { 0x0000U, 0x0168U, 0x012CU };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x36U, fm_hcmax, 3U);
+    uint16_t fm_hcmin[2] = { 0x0000U, 0x0FA0U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x37U, fm_hcmin, 2U);
+    uint16_t fm_lcmax[2] = { 0x0000U, 0x0064U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x39U, fm_lcmax, 2U);
+    uint16_t fm_lcmin[2] = { 0x0000U, 0x0014U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x3AU, fm_lcmin, 2U);
+    uint16_t fm_hctime[4] = { 0x003CU, 0x0078U, 0x0064U, 0x00C8U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x3CU, fm_hctime, 4U);
+    uint16_t fm_sttime[4] = { 0x01F4U, 0x07D0U, 0x00C8U, 0x00C8U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x46U, fm_sttime, 4U);
+    uint16_t fm_shlvl[3] = { 0x0000U, 0x0258U, 0x00F0U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x48U, fm_shlvl, 3U);
+    uint16_t fm_shnoise[3] = { 0x0000U, 0x00A0U, 0x008CU };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x49U, fm_shnoise, 3U);
+    uint16_t fm_shmph[3] = { 0x0000U, 0x00A0U, 0x008CU };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x4AU, fm_shmph, 3U);
+    uint16_t fm_shmax[2] = { 0x0000U, 0x0FA0U };
+    (void)tef6686_set_cmd(TEF_MOD_FM, 0x4BU, fm_shmax, 2U);
     uint16_t ana_out[2] = { 0x0080U, 0x0001U };
     (void)tef6686_set_cmd(TEF_MOD_AUDIO, 21U, ana_out, 2U);
+    uint16_t dig_io[5] = { 0x0021U, 0x0002U, 0x0010U, 0x0100U, 0x12C0U };
+    (void)tef6686_set_cmd(TEF_MOD_AUDIO, 22U, dig_io, 5U);
     uint16_t ainput[1] = { 0U };
     (void)tef6686_set_cmd(TEF_MOD_AUDIO, 12U, ainput, 1U);
     uint16_t scaler[2] = { 0x0020U, 0x0000U };
@@ -569,3 +605,60 @@ bool tef6686_set_mute(bool mute)
     uint16_t p[1] = { mute ? 1U : 0U };
     return tef6686_set_cmd(TEF_MOD_AUDIO, 11U, p, 1U);
 }
+
+#define TEF_MPX_CONTROL 0x1ECBU
+#define TEF_MPX_RATE    0x0BF8U
+#define TEF_MPX_HOOK    0x5753U
+
+#if ENABLE_MPX_SPECTRUM
+bool tef6686_read_memory(uint16_t addr, uint16_t *val)
+{
+    return tef_read_memory(addr, val);
+}
+
+bool tef6686_mpx_start(void)
+{
+    if (!ensure_variant(TEF_VARIANT_NORMAL)) return false;
+    if (!tef6686_write_memory((uint16_t)(TEF_MPX_CONTROL - 2U), 0x8000U)) return false;
+    if (!tef6686_write_memory((uint16_t)(TEF_MPX_CONTROL - 1U), 0x7FFFU)) return false;
+    if (!tef6686_write_memory(TEF_MPX_CONTROL, 0U)) return false;
+    if (!tef6686_write_memory((uint16_t)(TEF_MPX_CONTROL + 1U), 0U)) return false;
+    if (!tef6686_write_memory(0x1D71U, 0U)) return false;
+    if (!tef6686_write_memory(0x0EA0U, TEF_MPX_HOOK)) return false;
+    if (!tef_write_mem_fast(TEF_MPX_CONTROL, (uint16_t)(TEF_MPX_CONTROL + 2U))) return false;
+    if (!tef_write_mem_fast((uint16_t)(TEF_MPX_CONTROL + 1U), 128U)) return false;
+    return true;
+}
+
+bool tef6686_mpx_read(int8_t *samples)
+{
+    uint16_t left = 1U, speed = 0U;
+    for (uint8_t i = 0U; i < 12U; i++) {
+        if (!tef_read_memory((uint16_t)(TEF_MPX_CONTROL + 1U), &left)) return false;
+        if (left == 0U) break;
+        tef_delay_ms(1U);
+    }
+    if (left != 0U) return false;
+    if (!tef_read_memory(TEF_MPX_RATE, &speed)) return false;
+    uint32_t rate = (uint32_t)speed * 1125UL / 128UL;
+    if (rate < 150000UL || rate > 180000UL) return false;
+    for (uint16_t idx = 0U; idx < 512U; idx = (uint16_t)(idx + 8U)) {
+        uint16_t addr = (uint16_t)(TEF_MPX_CONTROL + 2U + idx / 2U);
+        uint8_t cmd[7] = {
+            0xFAU, 0x81U, 0x01U, 0x00U, 0x10U,
+            (uint8_t)(addr >> 8), (uint8_t)addr
+        };
+        if (!i2c1_write(TEF6686_I2C_ADDR, cmd, 7U)) return false;
+        tef_delay_us(30U);
+        if (!i2c1_read(TEF6686_I2C_ADDR, (uint8_t *)&samples[idx], 8U)) return false;
+    }
+    (void)tef_write_mem_fast(TEF_MPX_CONTROL, (uint16_t)(TEF_MPX_CONTROL + 2U));
+    (void)tef_write_mem_fast((uint16_t)(TEF_MPX_CONTROL + 1U), 128U);
+    return true;
+}
+
+bool tef6686_mpx_stop(void)
+{
+    return tef_write_mem_fast((uint16_t)(TEF_MPX_CONTROL + 1U), 0U);
+}
+#endif

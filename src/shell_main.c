@@ -6,6 +6,9 @@
 #include "store.h"
 #include "driver/eeprom.h"
 #include "ui/graphics.h"
+#if ENABLE_MPX_SPECTRUM
+#include "ui/fft_twiddle.h"
+#endif
 
 void _init(void) {}
 void _fini(void) {}
@@ -1357,6 +1360,158 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
     return found;
 }
 
+#if ENABLE_MPX_SPECTRUM
+static int16_t fft_re[256];
+static int16_t fft_im[256];
+static uint8_t mpx_lvls[128];
+static int8_t mpx_samples[512];
+
+static void mpx_fft256(void)
+{
+    for (uint16_t i = 1U, j = 0U; i < 256U; i++) {
+        uint16_t bit = 128U;
+        for (; (j & bit) != 0U; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            int16_t tr = fft_re[i]; fft_re[i] = fft_re[j]; fft_re[j] = tr;
+            int16_t ti = fft_im[i]; fft_im[i] = fft_im[j]; fft_im[j] = ti;
+        }
+    }
+    for (uint16_t len = 2U; len <= 256U; len <<= 1) {
+        uint16_t half = (uint16_t)(len >> 1);
+        uint16_t step = (uint16_t)(512U / len);
+        for (uint16_t i = 0U; i < 256U; i = (uint16_t)(i + len)) {
+            for (uint16_t j = 0U; j < half; j++) {
+                uint16_t idx = (uint16_t)(j * step);
+                int32_t wr = fft_cos[idx];
+                int32_t wi = fft_sin[idx];
+                int32_t ar = fft_re[i + j], ai = fft_im[i + j];
+                int32_t br = fft_re[i + j + half], bi = fft_im[i + j + half];
+                int32_t tr = (wr * br + wi * bi) >> 15;
+                int32_t ti = (wr * bi - wi * br) >> 15;
+                fft_re[i + j] = (int16_t)((ar + tr) >> 1);
+                fft_im[i + j] = (int16_t)((ai + ti) >> 1);
+                fft_re[i + j + half] = (int16_t)((ar - tr) >> 1);
+                fft_im[i + j + half] = (int16_t)((ai - ti) >> 1);
+            }
+        }
+    }
+}
+
+static uint32_t mpx_bin_power(uint16_t k)
+{
+    uint16_t m = (uint16_t)((256U - k) & 255U);
+    int32_t er = (fft_re[k] + fft_re[m]) >> 1;
+    int32_t ei = (fft_im[k] - fft_im[m]) >> 1;
+    int32_t orr = (fft_im[k] + fft_im[m]) >> 1;
+    int32_t oi = (fft_re[m] - fft_re[k]) >> 1;
+    int32_t c = fft_cos[k];
+    int32_t sn = fft_sin[k];
+    int32_t re = er + ((c * orr + sn * oi) >> 15);
+    int32_t im = ei + ((c * oi - sn * orr) >> 15);
+    return (uint32_t)(re * re + im * im);
+}
+
+static void mpx_spectrum_draw(const int8_t *samples)
+{
+    int32_t mean = 0;
+    for (uint16_t i = 0U; i < 512U; i++) mean += samples[i];
+    mean >>= 9;
+    for (uint16_t i = 0U; i < 256U; i++) {
+        fft_re[i] = (int16_t)((int32_t)samples[2U * i] - mean);
+        fft_im[i] = (int16_t)((int32_t)samples[2U * i + 1U] - mean);
+    }
+    mpx_fft256();
+    int minl = 999, maxl = 0;
+    for (uint16_t x = 0U; x < 128U; x++) {
+        uint16_t b0 = (uint16_t)((x * 231U) / 128U);
+        uint16_t b1 = (uint16_t)(((x + 1U) * 231U) / 128U);
+        if (b1 <= b0) b1 = (uint16_t)(b0 + 1U);
+        if (b1 > 231U) b1 = 231U;
+        uint32_t mp = 0U;
+        for (uint16_t b = b0; b < b1; b++) {
+            uint32_t p = mpx_bin_power(b);
+            if (p > mp) mp = p;
+        }
+        int bl = 0;
+        uint32_t v = mp;
+        while (v >= 2U) { v >>= 1; bl++; }
+        int frac = 0;
+        if (bl >= 2) { uint32_t top = mp >> (bl - 2); frac = (int)(top & 3U); }
+        int lvl = bl * 4 + frac;
+        mpx_lvls[x] = (uint8_t)(lvl > 255 ? 255 : lvl);
+        if (lvl < minl) minl = lvl;
+        if (lvl > maxl) maxl = lvl;
+    }
+    int range = maxl - minl;
+    if (range < 8) range = 8;
+    ST7565_FillScreen(0x00U);
+    PrintSmall(2, 6, "MPX FM");
+    char fs[8];
+    ui_fmt_freq(g_radio.freq, BAND_MODE_FM, fs);
+    PrintSmallEx(126, 6, POS_R, C_FILL, "%s", fs);
+    const int16_t base = 59;
+    const int16_t maxh = 44;
+    DrawHLine(0, base, 128, C_FILL);
+    for (uint16_t x = 0U; x < 128U; x++) {
+        int h = ((int)mpx_lvls[x] - minl) * maxh / range;
+        if (h < 1) h = 1;
+        if (h > maxh) h = maxh;
+        FillRect((int16_t)x, (int16_t)(base - h), 1, (int16_t)h, C_FILL);
+    }
+    ST7565_Blit();
+}
+
+static void ui_do_spectrum(uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
+{
+    if (band_at(g_radio.band)->mode != BAND_MODE_FM) return;
+    if (!tef6686_mpx_start()) {
+        ST7565_FillScreen(0x00U);
+        PrintSmall(4, 20, "MPX START ERR");
+        ST7565_Blit();
+        for (uint32_t w = 0U; w < 1200U; w++) { wait_ms_1(); (*t_ms)++; }
+        ui_draw(*level, batt_mv);
+        return;
+    }
+    int8_t *samples = mpx_samples;
+    bool armed = false;
+    uint8_t fails = 0U;
+    for (;;) {
+        if ((USART1->ISR & USART_ISR_RXNE) != 0U) { (void)USART1->RDR; break; }
+        bool any_low = false;
+        for (uint8_t i = 0U; i < 6U; i++) {
+            if (ui_read(buttons[i].port, buttons[i].pin) == 0U) any_low = true;
+        }
+        if (!armed) { if (!any_low) armed = true; }
+        else if (any_low) break;
+        if (tef6686_mpx_read(samples)) {
+            fails = 0U;
+            mpx_spectrum_draw(samples);
+        } else {
+            fails++;
+            if (fails >= 20U) {
+                ST7565_FillScreen(0x00U);
+                PrintSmall(4, 20, "MPX READ ERR");
+                ST7565_Blit();
+                for (uint32_t w = 0U; w < 1200U; w++) { wait_ms_1(); (*t_ms)++; }
+                break;
+            }
+            (void)tef6686_mpx_start();
+        }
+        wait_ms_1();
+        (*t_ms)++;
+    }
+    (void)tef6686_mpx_stop();
+    for (uint8_t i = 0U; i < 6U; i++) {
+        uint8_t v = ui_read(buttons[i].port, buttons[i].pin);
+        buttons[i].prev = v;
+        buttons[i].long_done = (v == 0U);
+    }
+    ui_draw(*level, batt_mv);
+}
+
+#endif /* ENABLE_MPX_SPECTRUM */
+
 static void cmd_ui(void)
 {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN;
@@ -1460,6 +1615,14 @@ static void cmd_ui(void)
                         (void)ui_do_scan(1, &t_ms, &level, batt_mv);
                         v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
+#if ENABLE_MPX_SPECTRUM
+                    } else if (i == 4U) { /* PB4 long: MPX spectrum on FM */
+                        if (band_at(g_radio.band)->mode == BAND_MODE_FM) {
+                            ui_do_spectrum(&t_ms, &level, batt_mv);
+                            v = ui_read(buttons[i].port, buttons[i].pin);
+                            changed = true;
+                        }
+#endif
                     } else if (i == 5U) { /* PB5 long: SAM on AM, alt modes on SSB */
                         const Band *bb = band_at(g_radio.band);
                         if (bb->mode == BAND_MODE_AM) {
@@ -1614,6 +1777,30 @@ static void cmd_adc(void)
     }
 }
 
+#if ENABLE_MPX_SPECTRUM
+static void cmd_mpx(void)
+{
+    tef6686_bus_init();
+    bool s = tef6686_mpx_start();
+    int8_t *samples = mpx_samples;
+    bool r = false;
+    if (s) r = tef6686_mpx_read(samples);
+    uint16_t left = 0U, speed = 0U;
+    (void)tef6686_read_memory(0x1ECCU, &left);
+    (void)tef6686_read_memory(0x0BF8U, &speed);
+    uart_puts("MPX start="); uart_u8(s ? 1U : 0U);
+    uart_puts(" read="); uart_u8(r ? 1U : 0U);
+    uart_puts(" left="); uart_u16(left);
+    uart_puts(" speed="); uart_u16(speed);
+    if (r) {
+        uart_puts(" s=");
+        for (uint16_t i = 0U; i < 512U; i++) uart_hex8((uint8_t)samples[i]);
+    }
+    uart_puts("\r\n");
+    (void)tef6686_mpx_stop();
+}
+#endif
+
 /* ---------------- Shell ---------------- */
 static void cmd_help(void)
 {
@@ -1672,6 +1859,9 @@ int main(void)
         else if (str_eq(line, "ui")) cmd_ui();
         else if (str_eq(line, "ee")) cmd_ee();
         else if (str_eq(line, "adc")) cmd_adc();
+#if ENABLE_MPX_SPECTRUM
+        else if (str_eq(line, "mpx")) cmd_mpx();
+#endif
         else if (str_eq(line, "boot")) { uart_puts("jump bootloader\r\n"); bootloader_jump(); }
         else if (line[0] == '\0') { /* ignore */ }
         else uart_puts("ERR unknown\r\n");
