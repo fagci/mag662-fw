@@ -1,0 +1,24 @@
+#ifndef STORE_H
+#define STORE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "bands.h"
+
+typedef struct {
+    uint8_t band;
+    uint8_t volume;
+    bool step_fine;
+    bool muted;
+    uint32_t freq;
+    uint32_t band_freq[BANDS_MAX];
+} RadioState;
+
+extern RadioState g_radio;
+
+void state_init(void);
+void state_mark_global(uint32_t now_ms);
+void state_mark_band(uint8_t band, uint32_t now_ms);
+void state_poll(uint32_t now_ms);
+
+#endif

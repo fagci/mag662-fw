@@ -24,8 +24,14 @@ bool tef6686_load_dsp_init(void);
 bool tef6686_full_init(void);
 
 bool tef6686_set_ref_clock(uint32_t hz);
+bool tef6686_write_memory(uint16_t addr, uint16_t val);
+bool tef6686_patch_mode(bool ssb);
 bool tef6686_set_frequency_khz(uint32_t khz);
+bool tef6686_tune_fm(uint32_t khz);
+bool tef6686_tune_am(uint32_t khz);
+bool tef6686_tune_ssb(uint32_t khz, bool usb);
 bool tef6686_get_quality(uint16_t q[7]);
+bool tef6686_get_quality_am(uint16_t q[7]);
 bool tef6686_get_status(uint16_t *status);
 bool tef6686_set_volume(int16_t volume);
 bool tef6686_set_mute(bool mute);

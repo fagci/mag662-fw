@@ -1,5 +1,7 @@
 #include "driver/tef6686.h"
-#include "driver/tef6686_dsp.h"
+#include "driver/tef6686_dsp_normal.h"
+#include "driver/tef6686_dsp_ssb.h"
+#include "driver/tef6686_initvals.h"
 #include "stm32l0xx.h"
 
 #define I2C_TIMEOUT 200000U
@@ -156,10 +158,8 @@ int16_t tef6686_get_state(void)
     return (int16_t)st;
 }
 
-bool tef6686_load_dsp_init(void)
+static bool tef6686_load_chunks(const uint8_t *data, uint16_t len)
 {
-    const uint8_t *data = tef_dsp_init;
-    uint16_t len = (uint16_t)TEF_DSP_INIT_LEN;
     uint16_t pos = 0U;
     while (pos < len) {
         uint8_t chunk_len = data[pos++];
@@ -178,24 +178,128 @@ bool tef6686_load_dsp_init(void)
     return true;
 }
 
-bool tef6686_full_init(void)
+static bool s_variant_known;
+static bool s_variant_ssb;
+static uint8_t s_volume = 65U;
+static bool s_muted;
+static bool s_patch_ssb;
+static bool s_patch_known;
+
+bool tef6686_write_memory(uint16_t addr, uint16_t val)
+{
+    uint8_t cmd[9] = {
+        0xFAU, 0x02U, 0x01U, 0x00U, 0x00U,
+        (uint8_t)(addr >> 8), (uint8_t)addr,
+        (uint8_t)(val >> 8), (uint8_t)val
+    };
+    if (!i2c1_write(TEF6686_I2C_ADDR, cmd, 9U)) return false;
+    tef_delay_ms(2U);
+    return true;
+}
+
+bool tef6686_patch_mode(bool ssb)
+{
+    const uint16_t off = 0x3FFFU;
+    const uint16_t detector = 0x421DU;
+    const uint16_t gain = 0x421BU;
+    const uint16_t half = 0x668EU;
+    if (ssb) {
+        for (uint16_t a = 0x07F0U; a <= 0x07F3U; a++)
+            if (!tef6686_write_memory(a, 0U)) return false;
+    }
+    const uint16_t entries[5][2] = {
+        { 29U, off },
+        { 36U, off },
+        { 33U, ssb ? gain : off },
+        { 29U, ssb ? detector : off },
+        { 61U, ssb ? half : off }
+    };
+    for (uint8_t i = 0U; i < 5U; i++) {
+        if (!tef6686_write_memory((uint16_t)(0x0EA0U + entries[i][0]), entries[i][1]))
+            return false;
+    }
+    s_patch_ssb = ssb;
+    s_patch_known = true;
+    return true;
+}
+
+static bool tef_init_variant(bool ssb)
 {
     tef6686_bus_init();
     tef_delay_ms(50U);
-    /* Hard reset tuner (module 0x1E, 0x5A5A) then load DSP patch cleanly */
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
     if (!tef6686_write_raw(rst, 5U)) return false;
     tef_delay_ms(10U);
-    if (!tef6686_load_dsp_init()) return false;
-    tef_delay_ms(50U);
+    if (!ssb) {
+        if (!tef6686_load_chunks(tef_dsp_normal, (uint16_t)TEF_DSP_NORMAL_LEN)) return false;
+        tef_delay_ms(50U);
+        int16_t st0 = tef6686_get_state();
+        if (st0 < 0) return false;
+        uint16_t mode0[1] = { 0U };
+        (void)tef6686_set_cmd(TEF_MOD_SYSTEM, 1U, mode0, 1U);
+        uint16_t ana_out0[2] = { 0x0080U, 0x0001U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 21U, ana_out0, 2U);
+        uint16_t ainput0[1] = { 0U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 12U, ainput0, 1U);
+        uint16_t scaler0[2] = { 0x0020U, 0x0000U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 23U, scaler0, 2U);
+        uint16_t wg0[6] = { 0U, 0U, 0xFF38U, 0x0190U, 0xFF38U, 0x03E8U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 24U, wg0, 6U);
+        uint16_t out1_0[2] = { 0x0021U, 0x00E0U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 13U, out1_0, 2U);
+        uint16_t out2_0[2] = { 0x0080U, 0x00E0U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 13U, out2_0, 2U);
+        uint16_t deemph0[1] = { 500U };
+        (void)tef6686_set_cmd(TEF_MOD_FM, 31U, deemph0, 1U);
+        uint16_t rds0[3] = { 1U, 1U, 0U };
+        (void)tef6686_set_cmd(TEF_MOD_FM, 81U, rds0, 3U);
+        uint16_t mute0[1] = { s_muted ? 1U : 0U };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 11U, mute0, 1U);
+        uint16_t vol0[1] = { (uint16_t)(int16_t)(-599 + ((int32_t)s_volume * 649) / 100) };
+        (void)tef6686_set_cmd(TEF_MOD_AUDIO, 10U, vol0, 1U);
+        s_patch_known = false;
+        s_variant_known = true;
+        s_variant_ssb = false;
+        return true;
+    }
+    if (!tef6686_load_chunks(tef_dsp_ssb, (uint16_t)TEF_DSP_SSB_LEN)) return false;
+    tef_delay_ms(10U);
+
+    static const uint8_t unlock102[7] = { 0x40U, 0x02U, 0x01U, 0x78U, 0xE7U, 0x88U, 0x73U };
+    static const uint8_t code_a[7] = { 0x40U, 0x02U, 0x01U, 0x8BU, 0x9DU, 0xF1U, 0xCEU };
+    static const uint8_t code_b[7] = { 0x40U, 0x02U, 0x01U, 0xF0U, 0x39U, 0xCCU, 0x1CU };
+    static const uint8_t enable_all[7] = { 0xFAU, 0x01U, 0x01U, 0x00U, 0x00U, 0x00U, 0x03U };
+    if (!tef6686_write_raw(unlock102, 7U)) return false;
+    tef_delay_ms(5U);
+    for (uint8_t i = 0U; i < TEF_INITVALS_COUNT; i++) {
+        if (!tef6686_write_memory(tef_initvals[i].addr, tef_initvals[i].val)) return false;
+    }
+    if (ssb) {
+        (void)tef6686_write_memory(0x0DB3U, 0U);
+        (void)tef6686_write_memory(0x0DD8U, 0U);
+    }
+    if (!tef6686_write_raw(code_a, 7U)) return false;
+    tef_delay_ms(2U);
+    if (!tef6686_write_raw(code_b, 7U)) return false;
+    tef_delay_ms(2U);
+    if (!tef6686_write_raw(enable_all, 7U)) return false;
+    tef_delay_ms(2U);
+    if (!tef6686_write_raw(unlock102, 7U)) return false;
+    if (!tef6686_write_raw(code_a, 7U)) return false;
+    tef_delay_ms(5U);
+    uint16_t clk[3] = { 0x00B7U, 0x1B00U, 0x0000U };
+    if (!tef6686_set_cmd(TEF_MOD_SYSTEM, 4U, clk, 3U)) return false;
+    uint16_t act[1] = { 1U };
+    if (!tef6686_set_cmd(TEF_MOD_SYSTEM, 5U, act, 1U)) return false;
+    tef_delay_ms(100U);
+    s_patch_known = false;
+    if (ssb && !tef6686_patch_mode(true)) return false;
     int16_t st = tef6686_get_state();
     if (st < 0) return false;
 
-    /* normal operation mode (0 = run, 1 = standby) */
     uint16_t mode[1] = { 0U };
     (void)tef6686_set_cmd(TEF_MOD_SYSTEM, 1U, mode, 1U);
 
-    /* audio routing/config from PE5PVB + tehniq3 tuner_init_tab */
     uint16_t ana_out[2] = { 0x0080U, 0x0001U };
     (void)tef6686_set_cmd(TEF_MOD_AUDIO, 21U, ana_out, 2U);
     uint16_t ainput[1] = { 0U };
@@ -210,15 +314,26 @@ bool tef6686_full_init(void)
     (void)tef6686_set_cmd(TEF_MOD_AUDIO, 13U, out_src2, 2U);
     uint16_t deemph[1] = { 500U };
     (void)tef6686_set_cmd(TEF_MOD_FM, 31U, deemph, 1U);
-    /* RDS enable */
     uint16_t rds[3] = { 1U, 1U, 0U };
     (void)tef6686_set_cmd(TEF_MOD_FM, 81U, rds, 3U);
-    /* unmute + volume (0..100 -> -599..50), default 65% */
-    uint16_t unmute[1] = { 0U };
-    uint16_t vol[1] = { (uint16_t)(int16_t)(-599 + (65 * 649) / 100) };
-    (void)tef6686_set_cmd(TEF_MOD_AUDIO, 11U, unmute, 1U);
-    (void)tef6686_set_cmd(TEF_MOD_AUDIO, 10U, vol, 1U);
+    uint16_t mute_p[1] = { s_muted ? 1U : 0U };
+    (void)tef6686_set_cmd(TEF_MOD_AUDIO, 11U, mute_p, 1U);
+    uint16_t vol_p[1] = { (uint16_t)(int16_t)(-599 + ((int32_t)s_volume * 649) / 100) };
+    (void)tef6686_set_cmd(TEF_MOD_AUDIO, 10U, vol_p, 1U);
+    s_variant_known = true;
+    s_variant_ssb = ssb;
     return true;
+}
+
+static bool ensure_variant(bool ssb)
+{
+    if (s_variant_known && s_variant_ssb == ssb) return true;
+    return tef_init_variant(ssb);
+}
+
+bool tef6686_full_init(void)
+{
+    return tef_init_variant(false);
 }
 
 bool tef6686_set_ref_clock(uint32_t hz)
@@ -234,15 +349,51 @@ bool tef6686_set_ref_clock(uint32_t hz)
     return true;
 }
 
-bool tef6686_set_frequency_khz(uint32_t khz)
+bool tef6686_tune_fm(uint32_t khz)
 {
+    if (!ensure_variant(false)) return false;
     uint16_t p[2] = { 1U, (uint16_t)(khz / 10U) };
     return tef6686_set_cmd(TEF_MOD_FM, 1U, p, 2U);
+}
+
+bool tef6686_tune_am(uint32_t khz)
+{
+    if (!ensure_variant(false)) return false;
+    uint16_t p[2] = { 1U, (uint16_t)khz };
+    return tef6686_set_cmd(TEF_MOD_AM, 1U, p, 2U);
+}
+
+bool tef6686_tune_ssb(uint32_t khz, bool usb)
+{
+    if (!ensure_variant(true)) return false;
+    int32_t station = (int32_t)khz * 1000;
+    int32_t half = 500;
+    int32_t tuned;
+    if (usb) tuned = (station + 3000 - half) / 1000 * 1000;
+    else tuned = (station - 3000 - half + 999) / 1000 * 1000;
+    if (tuned < 150000) tuned = 150000;
+    if (tuned > 30000000) tuned = 30000000;
+    int32_t shift_hz = tuned + half - station;
+    int32_t shift = shift_hz * 65536 / 40612;
+    uint16_t pshift[2] = { 5U, (uint16_t)(int16_t)(16384 + shift) };
+    if (!tef6686_set_cmd(TEF_MOD_AM, 1U, pshift, 2U)) return false;
+    uint16_t ptune[2] = { 1U, (uint16_t)(tuned / 1000) };
+    return tef6686_set_cmd(TEF_MOD_AM, 1U, ptune, 2U);
+}
+
+bool tef6686_set_frequency_khz(uint32_t khz)
+{
+    return tef6686_tune_fm(khz);
 }
 
 bool tef6686_get_quality(uint16_t q[7])
 {
     return tef6686_get_cmd(TEF_MOD_FM, 128U, q, 7U);
+}
+
+bool tef6686_get_quality_am(uint16_t q[7])
+{
+    return tef6686_get_cmd(TEF_MOD_AM, 128U, q, 7U);
 }
 
 bool tef6686_get_status(uint16_t *status)
@@ -254,6 +405,7 @@ bool tef6686_set_volume(int16_t volume)
 {
     if (volume < 0) volume = 0;
     if (volume > 100) volume = 100;
+    s_volume = (uint8_t)volume;
     /* map 0..100 -> -599..50 */
     int32_t v = -599 + ((int32_t)volume * 649) / 100;
     uint16_t p[1] = { (uint16_t)(int16_t)v };
@@ -262,6 +414,7 @@ bool tef6686_set_volume(int16_t volume)
 
 bool tef6686_set_mute(bool mute)
 {
+    s_muted = mute;
     uint16_t p[1] = { mute ? 1U : 0U };
     return tef6686_set_cmd(TEF_MOD_AUDIO, 11U, p, 1U);
 }
