@@ -185,6 +185,7 @@ static bool tef6686_load_chunks(const uint8_t *data, uint16_t len)
 #define TEF_VARIANT_AIR    2U
 static bool s_variant_known;
 static uint8_t s_variant;
+static bool s_sam;
 static uint8_t s_volume = 65U;
 static bool s_muted;
 static bool s_patch_ssb;
@@ -338,6 +339,7 @@ bool tef6686_set_am_filter(uint16_t width_01khz)
 static bool tef_init_variant(uint8_t variant)
 {
     tef_filters_reset();
+    s_sam = false;
     tef6686_bus_init();
     tef_delay_ms(50U);
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
@@ -457,9 +459,30 @@ bool tef6686_tune_am(uint32_t khz)
     return tef6686_set_cmd(TEF_MOD_AM, 1U, p, 2U);
 }
 
+bool tef6686_tune_am_sam(uint32_t khz)
+{
+    if (!ensure_variant(TEF_VARIANT_SSB)) return false;
+    if (!s_sam) {
+        if (!tef6686_write_memory(0x0803U, 1U)) return false;
+        s_sam = true;
+    }
+    int32_t station_hz = (int32_t)khz * 1000;
+    int32_t tuned = (station_hz - 500 + 500) / 1000 * 1000;
+    int32_t shift_hz = tuned + 500 - station_hz;
+    int32_t shift = shift_hz * 65536 / 40612;
+    uint16_t pshift[2] = { 5U, (uint16_t)(int16_t)(16384 + shift) };
+    if (!tef6686_set_cmd(TEF_MOD_AM, 1U, pshift, 2U)) return false;
+    uint16_t ptune[2] = { 1U, (uint16_t)(tuned / 1000) };
+    return tef6686_set_cmd(TEF_MOD_AM, 1U, ptune, 2U);
+}
+
 bool tef6686_tune_ssb(uint32_t khz, bool usb)
 {
     if (!ensure_variant(TEF_VARIANT_SSB)) return false;
+    if (s_sam) {
+        if (!tef6686_write_memory(0x0803U, 0U)) return false;
+        s_sam = false;
+    }
     int32_t station = (int32_t)khz * 1000;
     int32_t half = 500;
     int32_t tuned;

@@ -10,6 +10,7 @@ typedef struct {
     uint8_t volume;
     bool step_fine;
     bool muted;
+    bool sam;
     uint8_t bw_idx;
     uint32_t freq;
     uint32_t band_freq[BANDS_MAX];

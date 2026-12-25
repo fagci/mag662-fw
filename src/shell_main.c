@@ -1102,7 +1102,10 @@ static bool ui_apply_tune(void)
     const Band *b = band_at(g_radio.band);
     if (b->mode == BAND_MODE_FM) return tef6686_tune_fm(g_radio.freq);
     if (b->mode == BAND_MODE_AIR) return tef6686_tune_air(g_radio.freq);
-    if (b->mode == BAND_MODE_AM) return tef6686_tune_am(g_radio.freq);
+    if (b->mode == BAND_MODE_AM) {
+        if (g_radio.sam) return tef6686_tune_am_sam(g_radio.freq);
+        return tef6686_tune_am(g_radio.freq);
+    }
     return tef6686_tune_ssb(g_radio.freq, b->mode == BAND_MODE_USB);
 }
 static bool ui_apply_all(void)
@@ -1217,6 +1220,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     const Band *b = band_at(g_radio.band);
     ST7565_FillScreen(0x00U);
     if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
+    else if (b->mode == BAND_MODE_AM) PrintSmall(2, 6, "%s %s", b->name, g_radio.sam ? "SAM" : "AM");
     else PrintSmall(2, 6, "%s %s", b->name, band_mode_name(b->mode));
     if (ui_scanning) PrintSmallEx(126, 6, POS_R, C_FILL, "SCAN");
     else if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
@@ -1447,6 +1451,13 @@ static void cmd_ui(void)
                         (void)ui_do_scan(1, &t_ms, &level, batt_mv);
                         v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
+                    } else if (i == 5U) { /* PB5 long: toggle SAM on AM bands */
+                        if (band_at(g_radio.band)->mode == BAND_MODE_AM) {
+                            g_radio.sam = !g_radio.sam;
+                            (void)ui_apply_all();
+                            state_mark_global(t_ms);
+                            changed = true;
+                        }
                     }
                 }
             } else if (v == 1U && buttons[i].prev == 0U) {

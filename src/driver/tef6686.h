@@ -29,6 +29,7 @@ bool tef6686_patch_mode(bool ssb);
 bool tef6686_set_frequency_khz(uint32_t khz);
 bool tef6686_tune_fm(uint32_t khz);
 bool tef6686_tune_am(uint32_t khz);
+bool tef6686_tune_am_sam(uint32_t khz);
 bool tef6686_tune_ssb(uint32_t khz, bool usb);
 bool tef6686_tune_air(uint32_t khz);
 bool tef6686_set_bandwidth_fm(uint8_t mode, uint16_t bw);

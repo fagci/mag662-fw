@@ -21,6 +21,7 @@ static uint32_t pack_global(void)
     if (g_radio.step_fine) v |= (1UL << 12);
     if (g_radio.muted) v |= (1UL << 13);
     v |= ((uint32_t)(g_radio.bw_idx & 0x0FU)) << 14;
+    if (g_radio.sam) v |= (1UL << 18);
     return v;
 }
 
@@ -31,6 +32,7 @@ static void unpack_global(uint32_t v)
     g_radio.step_fine = ((v >> 12) & 1U) != 0U;
     g_radio.muted = ((v >> 13) & 1U) != 0U;
     g_radio.bw_idx = (uint8_t)((v >> 14) & 0x0FU);
+    g_radio.sam = ((v >> 18) & 1U) != 0U;
 }
 
 void state_init(void)
@@ -42,6 +44,7 @@ void state_init(void)
     g_radio.step_fine = false;
     g_radio.muted = false;
     g_radio.bw_idx = 0U;
+    g_radio.sam = false;
     if (valid) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
         if (g_radio.band >= count) g_radio.band = bands_default_index();
