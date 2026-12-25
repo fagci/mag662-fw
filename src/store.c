@@ -37,14 +37,14 @@ void state_init(void)
 {
     uint8_t count = bands_count();
     bool valid = (eeprom_read32(STORE_OFF_MAGIC) == STORE_MAGIC);
-    g_radio.band = count - 1U; /* FM by default */
+    g_radio.band = bands_default_index(); /* FM by default */
     g_radio.volume = 65U;
     g_radio.step_fine = false;
     g_radio.muted = false;
     g_radio.bw_idx = 0U;
     if (valid) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
-        if (g_radio.band >= count) g_radio.band = count - 1U;
+        if (g_radio.band >= count) g_radio.band = bands_default_index();
         if (g_radio.volume > 100U) g_radio.volume = 65U;
     }
     for (uint8_t i = 0U; i < count; i++) {

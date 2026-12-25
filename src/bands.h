@@ -8,7 +8,8 @@ typedef enum {
     BAND_MODE_AM = 0,
     BAND_MODE_LSB,
     BAND_MODE_USB,
-    BAND_MODE_FM
+    BAND_MODE_FM,
+    BAND_MODE_AIR
 } BandMode;
 
 typedef struct {
@@ -25,5 +26,6 @@ uint8_t bands_count(void);
 const Band *band_at(uint8_t index);
 const char *band_mode_name(uint8_t mode);
 uint32_t band_default_freq(uint8_t index);
+uint8_t bands_default_index(void);
 
 #endif

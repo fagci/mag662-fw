@@ -1092,6 +1092,7 @@ static bool ui_apply_tune(void)
 {
     const Band *b = band_at(g_radio.band);
     if (b->mode == BAND_MODE_FM) return tef6686_tune_fm(g_radio.freq);
+    if (b->mode == BAND_MODE_AIR) return tef6686_tune_air(g_radio.freq);
     if (b->mode == BAND_MODE_AM) return tef6686_tune_am(g_radio.freq);
     return tef6686_tune_ssb(g_radio.freq, b->mode == BAND_MODE_USB);
 }
@@ -1149,6 +1150,17 @@ static void ui_fmt_freq(uint32_t khz, uint8_t mode, char *out)
         out[4] = (char)('0' + (frac / 10U) % 10U);
         out[5] = (char)('0' + frac % 10U);
         out[6] = '\0';
+    } else if (mode == BAND_MODE_AIR) {
+        uint32_t mhz = khz / 1000U;
+        uint32_t frac = khz % 1000U;
+        out[0] = (char)('0' + (mhz / 100U) % 10U);
+        out[1] = (char)('0' + (mhz / 10U) % 10U);
+        out[2] = (char)('0' + mhz % 10U);
+        out[3] = '.';
+        out[4] = (char)('0' + (frac / 100U) % 10U);
+        out[5] = (char)('0' + (frac / 10U) % 10U);
+        out[6] = (char)('0' + frac % 10U);
+        out[7] = '\0';
     } else {
         ui_u32_str(khz, out);
     }
@@ -1182,7 +1194,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
 {
     const Band *b = band_at(g_radio.band);
     ST7565_FillScreen(0x00U);
-    if (b->mode == BAND_MODE_FM) PrintSmall(2, 6, "%s", b->name);
+    if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
     else PrintSmall(2, 6, "%s %s", b->name, band_mode_name(b->mode));
     if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
     else PrintSmallEx(126, 6, POS_R, C_FILL, "V%d", (int)g_radio.volume);
@@ -1203,7 +1215,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     char fs[8];
     ui_fmt_freq(g_radio.freq, b->mode, fs);
     PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", fs);
-    PrintSmallEx(64, 38, POS_C, C_FILL, b->mode == BAND_MODE_FM ? "MHz" : "kHz");
+    PrintSmallEx(64, 38, POS_C, C_FILL, (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) ? "MHz" : "kHz");
     if (level > -200) PrintSmallEx(126, 38, POS_R, C_FILL, "L %d", (int)(level / 10));
     /* bottom quarter: four button labels (32 px each) */
     PrintSmallEx(16, 52, POS_C, C_FILL, "PREV");
