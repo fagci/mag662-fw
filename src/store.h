@@ -17,6 +17,14 @@ typedef struct {
     bool nb_on;
     uint8_t contrast;
     uint8_t bw_idx;
+    uint8_t squelch;
+    uint8_t fm_agc_idx;
+    uint8_t am_agc_idx;
+    uint8_t highcut_idx;
+    bool mono;
+    uint8_t bl_timeout_idx;
+    uint8_t digit_idx;
+    uint8_t scan_thr;
     bool free_mode;
     bool free_input;
     uint8_t free_mod;

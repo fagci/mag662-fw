@@ -716,3 +716,40 @@ bool tef6686_set_noise_blanker(bool on)
     uint16_t p[2] = { on ? 1U : 0U, 1000U };
     return tef6686_set_cmd(TEF_MOD_FM, 23U, p, 2U);
 }
+
+bool tef6686_set_softmute_am(bool on)
+{
+    uint16_t p[2] = { on ? 1U : 0U, 250U };
+    return tef6686_set_cmd(TEF_MOD_AM, 45U, p, 2U);
+}
+
+bool tef6686_set_noise_blanker_am(bool on)
+{
+    uint16_t p[2] = { on ? 1U : 0U, 1000U };
+    if (!tef6686_set_cmd(TEF_MOD_AM, 23U, p, 2U)) return false;
+    return tef6686_set_cmd(TEF_MOD_AM, 24U, p, 2U);
+}
+
+bool tef6686_set_fm_agc(uint16_t agc)
+{
+    uint16_t p[2] = { (uint16_t)(agc * 10U), 0U };
+    return tef6686_set_cmd(TEF_MOD_FM, 11U, p, 2U);
+}
+
+bool tef6686_set_am_agc(uint16_t agc)
+{
+    uint16_t p[1] = { (uint16_t)(agc * 10U) };
+    return tef6686_set_cmd(TEF_MOD_AM, 11U, p, 1U);
+}
+
+bool tef6686_set_highcut(bool on, uint16_t hz)
+{
+    uint16_t p[2] = { on ? 1U : 0U, hz };
+    return tef6686_set_cmd(TEF_MOD_FM, 55U, p, 2U);
+}
+
+bool tef6686_set_mono(bool mono)
+{
+    uint16_t p[2] = { mono ? 2U : 0U, 400U };
+    return tef6686_set_cmd(TEF_MOD_FM, 66U, p, 2U);
+}

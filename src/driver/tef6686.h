@@ -56,5 +56,11 @@ bool tef6686_set_mute(bool mute);
 bool tef6686_set_deemphasis(uint16_t us);
 bool tef6686_set_softmute(bool on);
 bool tef6686_set_noise_blanker(bool on);
+bool tef6686_set_softmute_am(bool on);
+bool tef6686_set_noise_blanker_am(bool on);
+bool tef6686_set_fm_agc(uint16_t agc);
+bool tef6686_set_am_agc(uint16_t agc);
+bool tef6686_set_highcut(bool on, uint16_t hz);
+bool tef6686_set_mono(bool mono);
 
 #endif

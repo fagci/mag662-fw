@@ -57,6 +57,14 @@ static uint32_t pack_free(void)
     v |= ((uint32_t)(g_radio.free_mod & 0x0FU)) << 1;
     v |= ((uint32_t)(g_radio.free_step & 0x0FU)) << 5;
     if (g_radio.free_input) v |= (1UL << 9);
+    v |= ((uint32_t)(g_radio.squelch & 7U)) << 10;
+    v |= ((uint32_t)(g_radio.fm_agc_idx & 3U)) << 13;
+    v |= ((uint32_t)(g_radio.am_agc_idx & 3U)) << 15;
+    v |= ((uint32_t)(g_radio.highcut_idx & 7U)) << 17;
+    if (g_radio.mono) v |= (1UL << 20);
+    v |= ((uint32_t)(g_radio.bl_timeout_idx & 3U)) << 21;
+    v |= ((uint32_t)(g_radio.digit_idx & 7U)) << 23;
+    v |= ((uint32_t)(g_radio.scan_thr & 7U)) << 26;
     return v;
 }
 
@@ -82,6 +90,14 @@ void state_init(void)
     g_radio.free_mod = 0U;
     g_radio.free_step = 3U;
     g_radio.free_freq = 10480000U;
+    g_radio.squelch = 0U;
+    g_radio.fm_agc_idx = 2U;
+    g_radio.am_agc_idx = 2U;
+    g_radio.highcut_idx = 0U;
+    g_radio.mono = false;
+    g_radio.bl_timeout_idx = 0U;
+    g_radio.digit_idx = 2U;
+    g_radio.scan_thr = 3U;
     if (valid || old) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
         if (g_radio.band >= count) g_radio.band = bands_default_index();
@@ -100,6 +116,17 @@ void state_init(void)
         g_radio.free_mod = (uint8_t)((fw >> 1) & 0x0FU);
         g_radio.free_step = (uint8_t)((fw >> 5) & 0x0FU);
         g_radio.free_input = ((fw >> 9) & 1U) != 0U;
+        g_radio.squelch = (uint8_t)((fw >> 10) & 7U);
+        if (g_radio.squelch > 5U) g_radio.squelch = 0U;
+        g_radio.fm_agc_idx = (uint8_t)((fw >> 13) & 3U);
+        g_radio.am_agc_idx = (uint8_t)((fw >> 15) & 3U);
+        g_radio.highcut_idx = (uint8_t)((fw >> 17) & 7U);
+        if (g_radio.highcut_idx > 5U) g_radio.highcut_idx = 0U;
+        g_radio.mono = ((fw >> 20) & 1U) != 0U;
+        g_radio.bl_timeout_idx = (uint8_t)((fw >> 21) & 3U);
+        g_radio.digit_idx = (uint8_t)((fw >> 23) & 7U);
+        g_radio.scan_thr = (uint8_t)((fw >> 26) & 7U);
+        if (g_radio.scan_thr < 1U || g_radio.scan_thr > 5U) g_radio.scan_thr = 3U;
         if (g_radio.free_mod >= 10U) g_radio.free_mod = 0U;
         if (g_radio.free_step >= 12U) g_radio.free_step = 3U;
         uint32_t ff = eeprom_read32(STORE_OFF_FREE_FREQ);

@@ -295,3 +295,8 @@ void ST7565_SetContrast(uint8_t contrast) {
   ST7565_WriteByte((uint8_t)(ST7565_EV_BASE + contrast));
   CS_Release();
 }
+
+void ST7565_SetBacklight(bool on)
+{
+    gpio_out_pin(PIN_BL_PIN, on ? 1U : 0U);
+}
