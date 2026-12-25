@@ -1185,6 +1185,18 @@ static void ui_fmt_freq(uint32_t khz, uint8_t mode, char *out)
 }
 
 static bool ui_scanning;
+static char ui_msg[12];
+static uint32_t ui_msg_until;
+static uint32_t ui_now_ms;
+static uint8_t ui_preset_cur;
+
+static void ui_set_msg(const char *s, uint32_t now_ms)
+{
+    uint8_t i = 0U;
+    while (s[i] != '\0' && i < 11U) { ui_msg[i] = s[i]; i++; }
+    ui_msg[i] = '\0';
+    ui_msg_until = now_ms + 1000U;
+}
 
 static bool ui_scan_is_station(const uint16_t q[7], uint8_t mode)
 {
@@ -1234,7 +1246,8 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
         else if (g_radio.ssb_alt == 3U) mn = "PSK";
         PrintSmall(2, 6, "%s %s", b->name, mn);
     }
-    if (ui_scanning) PrintSmallEx(126, 6, POS_R, C_FILL, "SCAN");
+    if (ui_msg_until != 0U && ui_now_ms < ui_msg_until) PrintSmallEx(126, 6, POS_R, C_FILL, "%s", ui_msg);
+    else if (ui_scanning) PrintSmallEx(126, 6, POS_R, C_FILL, "SCAN");
     else if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
     else PrintSmallEx(126, 6, POS_R, C_FILL, "V%d", (int)g_radio.volume);
     ui_draw_battery(batt_mv);
@@ -1512,6 +1525,51 @@ static void ui_do_spectrum(uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
 
 #endif /* ENABLE_MPX_SPECTRUM */
 
+static void ui_preset_save(uint32_t t_ms)
+{
+    uint8_t slot = 0U;
+    bool have = false;
+    uint32_t f; uint8_t b, bw, alt; bool sam;
+    for (uint8_t i = 0U; i < PRESET_SLOTS; i++) {
+        if (!store_preset_get(i, &f, &b, &bw, &sam, &alt)) { slot = i; have = true; break; }
+    }
+    if (!have) slot = (uint8_t)((ui_preset_cur + 1U) % PRESET_SLOTS);
+    store_preset_set(slot, g_radio.freq, g_radio.band, g_radio.bw_idx, g_radio.sam, g_radio.ssb_alt);
+    ui_preset_cur = slot;
+    char m[10];
+    m[0] = 'S'; m[1] = 'A'; m[2] = 'V'; m[3] = 'E'; m[4] = ' '; m[5] = 'P';
+    m[6] = (char)('1' + slot); m[7] = '\0';
+    ui_set_msg(m, t_ms);
+}
+
+static void ui_preset_recall(uint32_t t_ms)
+{
+    uint32_t f; uint8_t b, bw, alt; bool sam;
+    for (uint8_t n = 1U; n <= PRESET_SLOTS; n++) {
+        uint8_t slot = (uint8_t)((ui_preset_cur + n) % PRESET_SLOTS);
+        if (!store_preset_get(slot, &f, &b, &bw, &sam, &alt)) continue;
+        if (b >= bands_count()) continue;
+        const Band *bd = band_at(b);
+        if (f < bd->start_khz || f > bd->end_khz) continue;
+        ui_preset_cur = slot;
+        g_radio.band = b;
+        g_radio.freq = f;
+        g_radio.band_freq[b] = f;
+        g_radio.bw_idx = bw;
+        g_radio.sam = sam;
+        g_radio.ssb_alt = alt;
+        (void)ui_apply_all();
+        state_mark_global(t_ms);
+        state_mark_band(b, t_ms);
+        char m[8];
+        m[0] = 'P';
+        m[1] = (char)('1' + slot);
+        m[2] = '\0';
+        ui_set_msg(m, t_ms);
+        return;
+    }
+}
+
 static void cmd_ui(void)
 {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN;
@@ -1550,8 +1608,10 @@ static void cmd_ui(void)
     for (;;) {
         wait_ms_1();
         t_ms++;
+        ui_now_ms = t_ms;
         if ((USART1->ISR & USART_ISR_RXNE) != 0U) { (void)USART1->RDR; break; }
         bool changed = false;
+        if (ui_msg_until != 0U && t_ms >= ui_msg_until) { ui_msg_until = 0U; changed = true; }
         uint8_t n1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
         if (n1 != p1) {
             acc1 = (int8_t)(acc1 + enc_table[(p1 << 2) | n1]);
@@ -1600,8 +1660,8 @@ static void cmd_ui(void)
             } else if (v == 0U && buttons[i].prev == 0U) {
                 if (!buttons[i].long_done && (t_ms - buttons[i].down) >= 240U) {
                     buttons[i].long_done = true;
-                    if (i == 0U) { /* left encoder push long: previous band */
-                        ui_switch_band(-1, t_ms);
+                    if (i == 0U) { /* left encoder push long: next saved preset */
+                        ui_preset_recall(t_ms);
                         changed = true;
                     } else if (i == 1U) { /* right encoder push long: fine step */
                         g_radio.step_fine = !g_radio.step_fine;
@@ -1641,8 +1701,8 @@ static void cmd_ui(void)
             } else if (v == 1U && buttons[i].prev == 0U) {
                 if (!buttons[i].long_done && (t_ms - buttons[i].down) >= 20U) {
                     switch (i) {
-                    case 0U: /* left encoder push short: next band */
-                        ui_switch_band(1, t_ms);
+                    case 0U: /* left encoder push short: save preset */
+                        ui_preset_save(t_ms);
                         changed = true;
                         break;
                     case 1U: /* right encoder push short: mute */

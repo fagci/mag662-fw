@@ -99,3 +99,32 @@ void state_poll(uint32_t now_ms)
     }
     dirty_since = now_ms;
 }
+
+#define STORE_OFF_PRESETS 0x100U
+
+bool store_preset_get(uint8_t slot, uint32_t *freq, uint8_t *band, uint8_t *bw, bool *sam, uint8_t *alt)
+{
+    if (slot >= PRESET_SLOTS) return false;
+    uint32_t off = STORE_OFF_PRESETS + (uint32_t)slot * 8U;
+    uint32_t w0 = eeprom_read32(off);
+    if (w0 == 0U) return false;
+    uint32_t w1 = eeprom_read32(off + 4U);
+    if (freq) *freq = w0;
+    if (band) *band = (uint8_t)(w1 & 0x1FU);
+    if (bw) *bw = (uint8_t)((w1 >> 5) & 0x0FU);
+    if (sam) *sam = ((w1 >> 9) & 1U) != 0U;
+    if (alt) *alt = (uint8_t)((w1 >> 10) & 3U);
+    return true;
+}
+
+void store_preset_set(uint8_t slot, uint32_t freq, uint8_t band, uint8_t bw, bool sam, uint8_t alt)
+{
+    if (slot >= PRESET_SLOTS) return;
+    uint32_t off = STORE_OFF_PRESETS + (uint32_t)slot * 8U;
+    uint32_t w1 = (uint32_t)(band & 0x1FU);
+    w1 |= ((uint32_t)(bw & 0x0FU)) << 5;
+    if (sam) w1 |= (1UL << 9);
+    w1 |= ((uint32_t)(alt & 3U)) << 10;
+    eeprom_write32(off, freq);
+    eeprom_write32(off + 4U, w1);
+}

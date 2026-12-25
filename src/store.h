@@ -24,4 +24,8 @@ void state_mark_global(uint32_t now_ms);
 void state_mark_band(uint8_t band, uint32_t now_ms);
 void state_poll(uint32_t now_ms);
 
+#define PRESET_SLOTS 8
+bool store_preset_get(uint8_t slot, uint32_t *freq, uint8_t *band, uint8_t *bw, bool *sam, uint8_t *alt);
+void store_preset_set(uint8_t slot, uint32_t freq, uint8_t band, uint8_t bw, bool sam, uint8_t alt);
+
 #endif
