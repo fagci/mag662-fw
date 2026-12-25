@@ -381,6 +381,18 @@ bool tef6686_tune_ssb(uint32_t khz, bool usb)
     return tef6686_set_cmd(TEF_MOD_AM, 1U, ptune, 2U);
 }
 
+bool tef6686_set_bandwidth_fm(uint8_t mode, uint16_t bw)
+{
+    uint16_t p[4] = { mode, bw, 1000U, 1000U };
+    return tef6686_set_cmd(TEF_MOD_FM, 10U, p, 4U);
+}
+
+bool tef6686_set_bandwidth_am(uint8_t mode, uint16_t bw)
+{
+    uint16_t p[2] = { mode, bw };
+    return tef6686_set_cmd(TEF_MOD_AM, 10U, p, 2U);
+}
+
 bool tef6686_set_frequency_khz(uint32_t khz)
 {
     return tef6686_tune_fm(khz);
