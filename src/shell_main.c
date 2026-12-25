@@ -1244,6 +1244,73 @@ static void ui_draw_battery(uint16_t mv)
     if (fill > 0U) FillRect(97, 3, (int16_t)fill, 3, C_FILL);
 }
 
+static uint32_t ui_nice_tick(uint32_t span)
+{
+    uint32_t s = span / 12U;
+    if (s == 0U) s = 1U;
+    uint32_t p = 1U;
+    while (p <= s / 10U) p *= 10U;
+    if (s >= p * 5U) return p * 5U;
+    if (s >= p * 2U) return p * 2U;
+    return p;
+}
+
+static void ui_fmt_edge(uint32_t khz, uint8_t mode, char *out)
+{
+    if (mode == BAND_MODE_FM) {
+        char tmp[8];
+        uint8_t tn = 0U;
+        uint32_t mhz = khz / 1000U;
+        if (mhz == 0U) tmp[tn++] = '0';
+        while (mhz > 0U) { tmp[tn++] = (char)('0' + (mhz % 10U)); mhz /= 10U; }
+        uint8_t n = 0U;
+        for (uint8_t i = 0U; i < tn; i++) out[n++] = tmp[tn - 1U - i];
+        out[n++] = '.';
+        out[n++] = (char)('0' + ((khz % 1000U) / 100U));
+        out[n] = '\0';
+    } else if (mode == BAND_MODE_AIR || mode == BAND_MODE_NFM) {
+        ui_fmt_freq(khz, mode, out);
+    } else {
+        ui_u32_str(khz, out);
+    }
+}
+
+static void ui_draw_scale(void)
+{
+    const Band *b = band_at(g_radio.band);
+    uint32_t span = b->end_khz - b->start_khz;
+    if (span == 0U) return;
+    const int16_t axis = 38;
+    DrawHLine(0, axis, 128, C_FILL);
+    uint32_t tick = ui_nice_tick(span);
+    if (tick >= 2U) {
+        uint32_t minor = tick / 2U;
+        uint32_t f = ((b->start_khz + minor - 1U) / minor) * minor;
+        for (; f <= b->end_khz; f += minor) {
+            if ((f % tick) == 0U) continue;
+            uint8_t x = (uint8_t)(((uint64_t)(f - b->start_khz) * 127U) / span);
+            DrawVLine(x, axis - 1, 2, C_FILL);
+        }
+    }
+    uint32_t f = ((b->start_khz + tick - 1U) / tick) * tick;
+    for (; f <= b->end_khz; f += tick) {
+        uint8_t x = (uint8_t)(((uint64_t)(f - b->start_khz) * 127U) / span);
+        DrawVLine(x, axis - 4, 5, C_FILL);
+    }
+    uint32_t fr = g_radio.freq;
+    if (fr < b->start_khz) fr = b->start_khz;
+    if (fr > b->end_khz) fr = b->end_khz;
+    uint8_t ax = (uint8_t)(((uint64_t)(fr - b->start_khz) * 127U) / span);
+    FillRect((int16_t)ax - 2, axis - 5, 5, 1, C_FILL);
+    FillRect((int16_t)ax - 1, axis - 4, 3, 1, C_FILL);
+    DrawVLine((int16_t)ax, axis - 3, 3, C_FILL);
+    char el[12], er[12];
+    ui_fmt_edge(b->start_khz, b->mode, el);
+    ui_fmt_edge(b->end_khz, b->mode, er);
+    PrintSmall(1, 46, "%s", el);
+    PrintSmallEx(127, 46, POS_R, C_FILL, "%s", er);
+}
+
 static void ui_draw(int16_t level, uint16_t batt_mv)
 {
     const Band *b = band_at(g_radio.band);
@@ -1279,19 +1346,15 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     char fs[8];
     ui_fmt_freq(g_radio.freq, b->mode, fs);
     PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", fs);
-    PrintSmallEx(64, 38, POS_C, C_FILL, (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR || b->mode == BAND_MODE_NFM) ? "MHz" : "kHz");
-    if (level > -200) PrintSmallEx(126, 38, POS_R, C_FILL, "L %d", (int)(level / 10));
-    /* bottom quarter: four button labels (32 px each) */
-    PrintSmallEx(16, 52, POS_C, C_FILL, "PREV");
-    PrintSmallEx(48, 52, POS_C, C_FILL, "NEXT");
-    PrintSmallEx(80, 52, POS_C, C_FILL, "BW");
-    PrintSmallEx(112, 52, POS_C, C_FILL, "STEP");
-    PrintSmallEx(16, 59, POS_C, C_FILL, "<");
-    PrintSmallEx(48, 59, POS_C, C_FILL, ">");
-    PrintSmallEx(80, 59, POS_C, C_FILL, "%s", ui_bw_label());
+    PrintSmallEx(64, 28, POS_C, C_FILL, (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR || b->mode == BAND_MODE_NFM) ? "MHz" : "kHz");
+    if (level > -200) PrintSmallEx(126, 28, POS_R, C_FILL, "L %d", (int)(level / 10));
+    ui_draw_scale();
     char st[8];
     ui_step_label(st);
-    PrintSmallEx(112, 59, POS_C, C_FILL, "%s", st);
+    PrintSmallEx(16, 60, POS_C, C_FILL, "< BND");
+    PrintSmallEx(48, 60, POS_C, C_FILL, "BND >");
+    PrintSmallEx(80, 60, POS_C, C_FILL, "BW %s", ui_bw_label());
+    PrintSmallEx(112, 60, POS_C, C_FILL, "STP %s", st);
     ST7565_Blit();
 }
 
