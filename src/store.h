@@ -12,6 +12,10 @@ typedef struct {
     bool muted;
     bool sam;
     uint8_t ssb_alt;
+    uint8_t deemp_idx;
+    bool softmute_on;
+    bool nb_on;
+    uint8_t contrast;
     uint8_t bw_idx;
     uint32_t freq;
     uint32_t band_freq[BANDS_MAX];

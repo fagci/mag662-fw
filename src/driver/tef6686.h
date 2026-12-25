@@ -53,5 +53,8 @@ bool tef6686_mpx_stop(void);
 bool tef6686_get_status(uint16_t *status);
 bool tef6686_set_volume(int16_t volume);
 bool tef6686_set_mute(bool mute);
+bool tef6686_set_deemphasis(uint16_t us);
+bool tef6686_set_softmute(bool on);
+bool tef6686_set_noise_blanker(bool on);
 
 #endif

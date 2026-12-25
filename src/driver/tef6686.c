@@ -690,3 +690,21 @@ bool tef6686_mpx_stop(void)
     return tef_write_mem_fast((uint16_t)(TEF_MPX_CONTROL + 1U), 0U);
 }
 #endif
+
+bool tef6686_set_deemphasis(uint16_t us)
+{
+    uint16_t p[1] = { us };
+    return tef6686_set_cmd(TEF_MOD_FM, 31U, p, 1U);
+}
+
+bool tef6686_set_softmute(bool on)
+{
+    uint16_t p[2] = { on ? 1U : 0U, 200U };
+    return tef6686_set_cmd(TEF_MOD_FM, 45U, p, 2U);
+}
+
+bool tef6686_set_noise_blanker(bool on)
+{
+    uint16_t p[2] = { on ? 1U : 0U, 1000U };
+    return tef6686_set_cmd(TEF_MOD_FM, 23U, p, 2U);
+}

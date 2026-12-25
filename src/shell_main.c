@@ -1115,11 +1115,20 @@ static bool ui_apply_tune(void)
     else m = (uint8_t)(g_radio.ssb_alt + 1U);
     return tef6686_tune_ssb_mode(g_radio.freq, m);
 }
+static void ui_apply_settings(void)
+{
+    uint16_t us = (g_radio.deemp_idx == 0U) ? 500U : (g_radio.deemp_idx == 1U) ? 750U : 0U;
+    (void)tef6686_set_deemphasis(us);
+    (void)tef6686_set_softmute(g_radio.softmute_on);
+    (void)tef6686_set_noise_blanker(g_radio.nb_on);
+}
+
 static bool ui_apply_all(void)
 {
     bool ok = ui_apply_tune();
     ui_bw_clamp();
     ui_apply_bandwidth();
+    ui_apply_settings();
     return ok;
 }
 
@@ -1598,6 +1607,124 @@ static void ui_preset_recall(uint32_t t_ms)
     }
 }
 
+static void ui_deemp_get(char *buf)
+{
+    if (g_radio.deemp_idx == 0U) { buf[0]='5'; buf[1]='0'; buf[2]='u'; buf[3]='\0'; }
+    else if (g_radio.deemp_idx == 1U) { buf[0]='7'; buf[1]='5'; buf[2]='u'; buf[3]='\0'; }
+    else { buf[0]='O'; buf[1]='f'; buf[2]='f'; buf[3]='\0'; }
+}
+static void ui_deemp_adj(int8_t dir)
+{
+    uint8_t v = (uint8_t)((g_radio.deemp_idx + 3U + (dir > 0 ? 1U : 2U)) % 3U);
+    g_radio.deemp_idx = v;
+    (void)tef6686_set_deemphasis(v == 0U ? 500U : v == 1U ? 750U : 0U);
+    state_mark_global(ui_now_ms);
+}
+static void ui_bool_get(char *buf, bool v)
+{
+    if (v) { buf[0]='O'; buf[1]='n'; buf[2]='\0'; }
+    else { buf[0]='O'; buf[1]='f'; buf[2]='f'; buf[3]='\0'; }
+}
+static void ui_soft_get(char *buf) { ui_bool_get(buf, g_radio.softmute_on); }
+static void ui_soft_adj(int8_t dir) { (void)dir; g_radio.softmute_on = !g_radio.softmute_on; (void)tef6686_set_softmute(g_radio.softmute_on); state_mark_global(ui_now_ms); }
+static void ui_nb_get(char *buf) { ui_bool_get(buf, g_radio.nb_on); }
+static void ui_nb_adj(int8_t dir) { (void)dir; g_radio.nb_on = !g_radio.nb_on; (void)tef6686_set_noise_blanker(g_radio.nb_on); state_mark_global(ui_now_ms); }
+static void ui_contrast_get(char *buf)
+{
+    if (g_radio.contrast >= 10U) { buf[0] = (char)('0' + g_radio.contrast / 10U); buf[1] = (char)('0' + g_radio.contrast % 10U); buf[2] = '\0'; }
+    else { buf[0] = (char)('0' + g_radio.contrast); buf[1] = '\0'; }
+}
+static void ui_contrast_adj(int8_t dir)
+{
+    int v = (int)g_radio.contrast + (dir > 0 ? 1 : -1);
+    if (v < 0) v = 15;
+    if (v > 15) v = 0;
+    g_radio.contrast = (uint8_t)v;
+    ST7565_SetContrast(g_radio.contrast);
+    state_mark_global(ui_now_ms);
+}
+
+typedef struct { const char *name; void (*get)(char *); void (*adj)(int8_t); } UiMenuItem;
+static const UiMenuItem UI_MENU[] = {
+    { "Deemphasis", ui_deemp_get, ui_deemp_adj },
+    { "Softmute", ui_soft_get, ui_soft_adj },
+    { "Noise blanker", ui_nb_get, ui_nb_adj },
+    { "Contrast", ui_contrast_get, ui_contrast_adj },
+};
+#define UI_MENU_COUNT ((uint8_t)(sizeof(UI_MENU) / sizeof(UI_MENU[0])))
+static uint8_t ui_menu_idx;
+
+static void ui_menu_draw(void)
+{
+    ST7565_FillScreen(0x00U);
+    PrintSmall(2, 6, "SETTINGS");
+    DrawHLine(0, 9, 128, C_FILL);
+    for (uint8_t i = 0U; i < UI_MENU_COUNT; i++) {
+        uint8_t row_y = (uint8_t)(12U + i * 11U);
+        uint8_t base = (uint8_t)(row_y + 7U);
+        PrintSmall(3, base, "%s", UI_MENU[i].name);
+        char val[12];
+        UI_MENU[i].get(val);
+        PrintSmallEx(122, base, POS_R, C_FILL, "%s", val);
+        if (i == ui_menu_idx) FillRect(0, row_y, 128, 10, C_INVERT);
+    }
+    ST7565_Blit();
+}
+
+static void ui_do_menu(uint32_t *t_ms, int16_t *level, uint16_t batt_mv)
+{
+    uint8_t p1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
+    uint8_t p2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
+    uint8_t b14 = ui_read(GPIOB,14U);
+    uint32_t b14_down = 0U;
+    int8_t acc1 = 0, acc2 = 0;
+    bool redraw = true;
+    for (;;) {
+        if (redraw) { ui_menu_draw(); redraw = false; }
+        wait_ms_1();
+        (*t_ms)++;
+        ui_now_ms = *t_ms;
+        if ((USART1->ISR & USART_ISR_RXNE) != 0U) { (void)USART1->RDR; break; }
+        uint8_t n1 = (uint8_t)((ui_read(GPIOB,12U) << 1) | ui_read(GPIOB,13U));
+        if (n1 != p1) {
+            acc1 = (int8_t)(acc1 + enc_table[(p1 << 2) | n1]);
+            p1 = n1;
+            if (acc1 >= 4 || acc1 <= -4) {
+                int32_t dir = (acc1 > 0) ? 1 : -1;
+                acc1 = (int8_t)(acc1 - dir * 4);
+                if (dir > 0) ui_menu_idx = (uint8_t)((ui_menu_idx + 1U) % UI_MENU_COUNT);
+                else ui_menu_idx = (ui_menu_idx == 0U) ? (uint8_t)(UI_MENU_COUNT - 1U) : (uint8_t)(ui_menu_idx - 1U);
+                redraw = true;
+            }
+        }
+        uint8_t n2 = (uint8_t)((ui_read(GPIOA,8U) << 1) | ui_read(GPIOB,15U));
+        if (n2 != p2) {
+            acc2 = (int8_t)(acc2 + enc_table[(p2 << 2) | n2]);
+            p2 = n2;
+            if (acc2 >= 4 || acc2 <= -4) {
+                int32_t dir = (acc2 > 0) ? 1 : -1;
+                acc2 = (int8_t)(acc2 - dir * 4);
+                UI_MENU[ui_menu_idx].adj((int8_t)dir);
+                redraw = true;
+            }
+        }
+        uint8_t nb14 = ui_read(GPIOB,14U);
+        if (nb14 != b14) {
+            b14 = nb14;
+            if (nb14 == 0U) b14_down = *t_ms;
+            else if (*t_ms - b14_down >= 20U) break;
+        }
+        state_poll(*t_ms);
+    }
+    for (uint8_t i = 0U; i < 6U; i++) {
+        uint8_t v = ui_read(buttons[i].port, buttons[i].pin);
+        buttons[i].prev = v;
+        buttons[i].long_done = (v == 0U);
+    }
+    state_poll(*t_ms + 1000U);
+    ui_draw(*level, batt_mv);
+}
+
 static void cmd_ui(void)
 {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN;
@@ -1610,6 +1737,7 @@ static void cmd_ui(void)
     adc_init_hw();
     adc_pin_analog(GPIOA, 0U);
     state_init();
+    ST7565_SetContrast(g_radio.contrast);
     tef6686_bus_init();
     if (tef6686_get_state() < 2) (void)tef6686_full_init();
     (void)tef6686_set_mute(g_radio.muted);
@@ -1691,9 +1819,9 @@ static void cmd_ui(void)
                     if (i == 0U) { /* left encoder push long: toggle save/delete current */
                         ui_preset_toggle(t_ms);
                         changed = true;
-                    } else if (i == 1U) { /* right encoder push long: fine step */
-                        g_radio.step_fine = !g_radio.step_fine;
-                        state_mark_global(t_ms);
+                    } else if (i == 1U) { /* right encoder push long: settings menu */
+                        ui_do_menu(&t_ms, &level, batt_mv);
+                        v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
                     } else if (i == 2U) { /* PA15 long: scan down */
                         (void)ui_do_scan(-1, &t_ms, &level, batt_mv);

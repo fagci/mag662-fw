@@ -23,6 +23,10 @@ static uint32_t pack_global(void)
     v |= ((uint32_t)(g_radio.bw_idx & 0x0FU)) << 14;
     if (g_radio.sam) v |= (1UL << 18);
     v |= ((uint32_t)(g_radio.ssb_alt & 3U)) << 19;
+    v |= ((uint32_t)(g_radio.deemp_idx & 3U)) << 21;
+    if (g_radio.softmute_on) v |= (1UL << 23);
+    if (g_radio.nb_on) v |= (1UL << 24);
+    v |= ((uint32_t)(g_radio.contrast & 0x0FU)) << 25;
     return v;
 }
 
@@ -35,6 +39,11 @@ static void unpack_global(uint32_t v)
     g_radio.bw_idx = (uint8_t)((v >> 14) & 0x0FU);
     g_radio.sam = ((v >> 18) & 1U) != 0U;
     g_radio.ssb_alt = (uint8_t)((v >> 19) & 3U);
+    g_radio.deemp_idx = (uint8_t)((v >> 21) & 3U);
+    if (g_radio.deemp_idx > 2U) g_radio.deemp_idx = 0U;
+    g_radio.softmute_on = ((v >> 23) & 1U) != 0U;
+    g_radio.nb_on = ((v >> 24) & 1U) != 0U;
+    g_radio.contrast = (uint8_t)((v >> 25) & 0x0FU);
 }
 
 void state_init(void)
@@ -48,6 +57,10 @@ void state_init(void)
     g_radio.bw_idx = 0U;
     g_radio.sam = false;
     g_radio.ssb_alt = 0U;
+    g_radio.deemp_idx = 0U;
+    g_radio.softmute_on = false;
+    g_radio.nb_on = false;
+    g_radio.contrast = 0U;
     if (valid) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
         if (g_radio.band >= count) g_radio.band = bands_default_index();
