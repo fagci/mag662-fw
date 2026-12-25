@@ -723,11 +723,32 @@ bool tef6686_set_softmute_am(bool on)
     return tef6686_set_cmd(TEF_MOD_AM, 45U, p, 2U);
 }
 
-bool tef6686_set_noise_blanker_am(bool on)
+bool tef6686_set_noise_blanker_am(uint8_t level)
 {
-    uint16_t p[2] = { on ? 1U : 0U, 1000U };
+    uint16_t mode = (level == 0U) ? 0U : 1U;
+    uint16_t start = (level == 0U) ? 1000U : (uint16_t)(level * 20U * 10U);
+    uint16_t p[2] = { mode, start };
     if (!tef6686_set_cmd(TEF_MOD_AM, 23U, p, 2U)) return false;
-    return tef6686_set_cmd(TEF_MOD_AM, 24U, p, 2U);
+    uint16_t pa[2] = { mode, 1000U };
+    return tef6686_set_cmd(TEF_MOD_AM, 24U, pa, 2U);
+}
+
+bool tef6686_set_highcut_am(bool on, uint16_t hz)
+{
+    uint16_t p[2] = { on ? 1U : 0U, hz };
+    return tef6686_set_cmd(TEF_MOD_AM, 55U, p, 2U);
+}
+
+bool tef6686_set_am_cochannel(uint8_t idx)
+{
+    if (idx == 0U) {
+        uint16_t p[4] = { 0U, 2U, 0U, 0U };
+        return tef6686_set_cmd(TEF_MOD_AM, 14U, p, 4U);
+    }
+    uint16_t start = (idx == 1U) ? 500U : 1000U;
+    uint16_t level = (idx == 1U) ? 1U : 2U;
+    uint16_t p[4] = { 1U, 2U, start, level };
+    return tef6686_set_cmd(TEF_MOD_AM, 14U, p, 4U);
 }
 
 bool tef6686_set_fm_agc(uint16_t agc)

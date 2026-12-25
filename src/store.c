@@ -7,6 +7,7 @@
 #define STORE_OFF_GLOBAL     4U
 #define STORE_OFF_FREE       8U
 #define STORE_OFF_FREE_FREQ  12U
+#define STORE_OFF_EXTRA      16U
 #define STORE_OFF_BANDS      0x20U
 #define STORE_OFF_PRESETS    0x100U
 #define STORE_SAVE_MS        500U
@@ -68,6 +69,13 @@ static uint32_t pack_free(void)
     return v;
 }
 
+static uint32_t pack_extra(void)
+{
+    uint32_t v = (uint32_t)(g_radio.nb_am & 7U);
+    v |= ((uint32_t)(g_radio.am_coch & 3U)) << 3;
+    return v;
+}
+
 void state_init(void)
 {
     uint8_t count = bands_count();
@@ -98,6 +106,8 @@ void state_init(void)
     g_radio.bl_timeout_idx = 0U;
     g_radio.digit_idx = 2U;
     g_radio.scan_thr = 3U;
+    g_radio.nb_am = 0U;
+    g_radio.am_coch = 0U;
     if (valid || old) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
         if (g_radio.band >= count) g_radio.band = bands_default_index();
@@ -127,6 +137,11 @@ void state_init(void)
         g_radio.digit_idx = (uint8_t)((fw >> 23) & 7U);
         g_radio.scan_thr = (uint8_t)((fw >> 26) & 7U);
         if (g_radio.scan_thr < 1U || g_radio.scan_thr > 5U) g_radio.scan_thr = 3U;
+        uint32_t ex = eeprom_read32(STORE_OFF_EXTRA);
+        g_radio.nb_am = (uint8_t)(ex & 7U);
+        if (g_radio.nb_am > 5U) g_radio.nb_am = 0U;
+        g_radio.am_coch = (uint8_t)((ex >> 3) & 3U);
+        if (g_radio.am_coch > 2U) g_radio.am_coch = 0U;
         if (g_radio.free_mod >= 10U) g_radio.free_mod = 0U;
         if (g_radio.free_step >= 12U) g_radio.free_step = 3U;
         uint32_t ff = eeprom_read32(STORE_OFF_FREE_FREQ);
@@ -144,6 +159,7 @@ void state_init(void)
         eeprom_write32(STORE_OFF_GLOBAL, pack_global());
         eeprom_write32(STORE_OFF_FREE, pack_free());
         eeprom_write32(STORE_OFF_FREE_FREQ, g_radio.free_freq);
+        eeprom_write32(STORE_OFF_EXTRA, pack_extra());
         eeprom_write32(STORE_OFF_MAGIC, STORE_MAGIC);
         valid = true;
     }
@@ -183,6 +199,7 @@ void state_poll(uint32_t now_ms)
     if (dirty_free) {
         eeprom_write32(STORE_OFF_FREE, pack_free());
         eeprom_write32(STORE_OFF_FREE_FREQ, g_radio.free_freq);
+        eeprom_write32(STORE_OFF_EXTRA, pack_extra());
         dirty_free = false;
     }
     uint32_t mask = dirty_band_mask;

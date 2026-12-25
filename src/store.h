@@ -25,6 +25,8 @@ typedef struct {
     uint8_t bl_timeout_idx;
     uint8_t digit_idx;
     uint8_t scan_thr;
+    uint8_t nb_am;
+    uint8_t am_coch;
     bool free_mode;
     bool free_input;
     uint8_t free_mod;

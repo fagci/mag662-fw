@@ -1209,7 +1209,8 @@ static void ui_apply_settings(void)
     (void)tef6686_set_softmute(g_radio.softmute_on);
     (void)tef6686_set_softmute_am(g_radio.softmute_on);
     (void)tef6686_set_noise_blanker(g_radio.nb_on);
-    (void)tef6686_set_noise_blanker_am(g_radio.nb_on);
+    (void)tef6686_set_noise_blanker_am(g_radio.nb_am);
+    (void)tef6686_set_am_cochannel(g_radio.am_coch);
     uint8_t fi = g_radio.fm_agc_idx & 3U;
     (void)tef6686_set_fm_agc(FM_AGC_VALUES[fi]);
     uint8_t ai = g_radio.am_agc_idx;
@@ -1218,6 +1219,7 @@ static void ui_apply_settings(void)
     uint8_t hi = g_radio.highcut_idx;
     if (hi > 5U) hi = 0U;
     (void)tef6686_set_highcut(hi != 0U, hi ? HIGHCUT_HZ[hi] : 4000U);
+    (void)tef6686_set_highcut_am(hi != 0U, hi ? HIGHCUT_HZ[hi] : 4000U);
     (void)tef6686_set_mono(g_radio.mono);
 }
 
@@ -1979,7 +1981,36 @@ static void ui_bool_get(char *buf, bool v)
 static void ui_soft_get(char *buf) { ui_bool_get(buf, g_radio.softmute_on); }
 static void ui_soft_adj(int8_t dir) { (void)dir; g_radio.softmute_on = !g_radio.softmute_on; (void)tef6686_set_softmute(g_radio.softmute_on); (void)tef6686_set_softmute_am(g_radio.softmute_on); state_mark_global(ui_now_ms); }
 static void ui_nb_get(char *buf) { ui_bool_get(buf, g_radio.nb_on); }
-static void ui_nb_adj(int8_t dir) { (void)dir; g_radio.nb_on = !g_radio.nb_on; (void)tef6686_set_noise_blanker(g_radio.nb_on); (void)tef6686_set_noise_blanker_am(g_radio.nb_on); state_mark_global(ui_now_ms); }
+static void ui_nb_adj(int8_t dir) { (void)dir; g_radio.nb_on = !g_radio.nb_on; (void)tef6686_set_noise_blanker(g_radio.nb_on); state_mark_global(ui_now_ms); }
+static void ui_nbam_get(char *buf)
+{
+    if (g_radio.nb_am == 0U) { buf[0]='O'; buf[1]='f'; buf[2]='f'; buf[3]='\0'; }
+    else { buf[0] = (char)('0' + g_radio.nb_am); buf[1] = '\0'; }
+}
+static void ui_nbam_adj(int8_t dir)
+{
+    uint8_t v = g_radio.nb_am;
+    if (dir > 0) v = (uint8_t)((v + 1U) % 6U);
+    else v = (v == 0U) ? 5U : (uint8_t)(v - 1U);
+    g_radio.nb_am = v;
+    (void)tef6686_set_noise_blanker_am(v);
+    state_mark_global(ui_now_ms);
+}
+static void ui_amcoch_get(char *buf)
+{
+    static const char *const names[3] = { "Off", "Low", "High" };
+    uint8_t i = g_radio.am_coch; if (i > 2U) i = 0U;
+    const char *s2 = names[i];
+    uint8_t n = 0U; while (s2[n]) { buf[n] = s2[n]; n++; } buf[n] = '\0';
+}
+static void ui_amcoch_adj(int8_t dir)
+{
+    uint8_t v = g_radio.am_coch; if (v > 2U) v = 0U;
+    v = (dir > 0) ? (uint8_t)((v + 1U) % 3U) : (uint8_t)((v == 0U) ? 2U : (v - 1U));
+    g_radio.am_coch = v;
+    (void)tef6686_set_am_cochannel(v);
+    state_mark_global(ui_now_ms);
+}
 static void ui_squelch_get(char *buf)
 {
     if (g_radio.squelch == 0U) { buf[0]='O'; buf[1]='f'; buf[2]='f'; buf[3]='\0'; }
@@ -2089,7 +2120,9 @@ typedef struct { const char *name; void (*get)(char *); void (*adj)(int8_t); } U
 static const UiMenuItem UI_MENU[] = {
     { "Deemphasis", ui_deemp_get, ui_deemp_adj },
     { "Softmute", ui_soft_get, ui_soft_adj },
-    { "Noise blanker", ui_nb_get, ui_nb_adj },
+    { "NB FM", ui_nb_get, ui_nb_adj },
+    { "NB AM", ui_nbam_get, ui_nbam_adj },
+    { "AM CoCh", ui_amcoch_get, ui_amcoch_adj },
     { "Squelch", ui_squelch_get, ui_squelch_adj },
     { "Scan thr", ui_scan_thr_get, ui_scan_thr_adj },
     { "FM AGC", ui_fmagc_get, ui_fmagc_adj },

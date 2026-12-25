@@ -223,6 +223,15 @@
 - UI: `kHz/MHz` и `L xx` на `y=31`, ось шкалы `y=40`, границы `y=48`, софт-кнопки `y=60`.
 - Flash 60.9 КБ/64 КБ, RAM 3.6 КБ/8 КБ.
 
+## AM: Highcut, NB AM, AM CoChannel
+
+- Highcut теперь применяется и к FM (cmd 55), и к AM (cmd 55 module AM) с теми же пресетами
+  `Off/3k/5k/8k/10k/15k`.
+- `NB FM` — вкл/выкл FM noise blanker; `NB AM` — уровень `Off/1..5`
+  (start = level*20*10, cmd 23/24 module AM).
+- `AM CoCh` — `Off/Low/High` (cmd 14 module AM: mode/2/start/level).
+- Хранятся в EEPROM: NB AM и AM CoCh в слове offset 16; flash 61.3 КБ/64 КБ, RAM 3.6 КБ/8 КБ.
+
 ## Важные адреса/факты
 
 - Системная память STM32L051 (ROM bootloader): **`0x1FF00000`** (не `0x1FFF0000`!).
