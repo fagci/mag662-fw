@@ -1542,6 +1542,30 @@ static void ui_preset_save(uint32_t t_ms)
     ui_set_msg(m, t_ms);
 }
 
+static int8_t ui_preset_find_current(void)
+{
+    uint32_t f; uint8_t b, bw, alt; bool sam;
+    for (uint8_t i = 0U; i < PRESET_SLOTS; i++) {
+        if (!store_preset_get(i, &f, &b, &bw, &sam, &alt)) continue;
+        if (b == g_radio.band && f == g_radio.freq) return (int8_t)i;
+    }
+    return -1;
+}
+
+static void ui_preset_toggle(uint32_t t_ms)
+{
+    int8_t idx = ui_preset_find_current();
+    if (idx >= 0) {
+        store_preset_clear((uint8_t)idx);
+        char m[10];
+        m[0] = 'D'; m[1] = 'E'; m[2] = 'L'; m[3] = ' '; m[4] = 'P';
+        m[5] = (char)('1' + (uint8_t)idx); m[6] = '\0';
+        ui_set_msg(m, t_ms);
+    } else {
+        ui_preset_save(t_ms);
+    }
+}
+
 static void ui_preset_recall(uint32_t t_ms)
 {
     uint32_t f; uint8_t b, bw, alt; bool sam;
@@ -1660,8 +1684,8 @@ static void cmd_ui(void)
             } else if (v == 0U && buttons[i].prev == 0U) {
                 if (!buttons[i].long_done && (t_ms - buttons[i].down) >= 240U) {
                     buttons[i].long_done = true;
-                    if (i == 0U) { /* left encoder push long: next saved preset */
-                        ui_preset_recall(t_ms);
+                    if (i == 0U) { /* left encoder push long: toggle save/delete current */
+                        ui_preset_toggle(t_ms);
                         changed = true;
                     } else if (i == 1U) { /* right encoder push long: fine step */
                         g_radio.step_fine = !g_radio.step_fine;
@@ -1701,8 +1725,8 @@ static void cmd_ui(void)
             } else if (v == 1U && buttons[i].prev == 0U) {
                 if (!buttons[i].long_done && (t_ms - buttons[i].down) >= 20U) {
                     switch (i) {
-                    case 0U: /* left encoder push short: save preset */
-                        ui_preset_save(t_ms);
+                    case 0U: /* left encoder push short: next saved preset */
+                        ui_preset_recall(t_ms);
                         changed = true;
                         break;
                     case 1U: /* right encoder push short: mute */

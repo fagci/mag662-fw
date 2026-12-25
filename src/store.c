@@ -128,3 +128,11 @@ void store_preset_set(uint8_t slot, uint32_t freq, uint8_t band, uint8_t bw, boo
     eeprom_write32(off, freq);
     eeprom_write32(off + 4U, w1);
 }
+
+void store_preset_clear(uint8_t slot)
+{
+    if (slot >= PRESET_SLOTS) return;
+    uint32_t off = STORE_OFF_PRESETS + (uint32_t)slot * 8U;
+    eeprom_write32(off + 4U, 0U);
+    eeprom_write32(off, 0U);
+}
