@@ -476,7 +476,7 @@ bool tef6686_tune_am_sam(uint32_t khz)
     return tef6686_set_cmd(TEF_MOD_AM, 1U, ptune, 2U);
 }
 
-bool tef6686_tune_ssb(uint32_t khz, bool usb)
+bool tef6686_tune_ssb_mode(uint32_t khz, uint8_t mode)
 {
     if (!ensure_variant(TEF_VARIANT_SSB)) return false;
     if (s_sam) {
@@ -484,6 +484,12 @@ bool tef6686_tune_ssb(uint32_t khz, bool usb)
         s_sam = false;
     }
     int32_t station = (int32_t)khz * 1000;
+    bool usb = true;
+    if (mode == 0U) usb = false;               /* LSB */
+    else if (mode == 1U) usb = true;           /* USB */
+    else if (mode == 2U) { station -= 700; usb = true; }  /* CW pitch 700 Hz */
+    else if (mode == 3U) { station -= 1085; usb = true; } /* RTTY mark 1000+85 Hz */
+    else if (mode == 4U) { station -= 1000; usb = true; } /* PSK31 1000 Hz */
     int32_t half = 500;
     int32_t tuned;
     if (usb) tuned = (station + 3000 - half) / 1000 * 1000;
@@ -496,6 +502,11 @@ bool tef6686_tune_ssb(uint32_t khz, bool usb)
     if (!tef6686_set_cmd(TEF_MOD_AM, 1U, pshift, 2U)) return false;
     uint16_t ptune[2] = { 1U, (uint16_t)(tuned / 1000) };
     return tef6686_set_cmd(TEF_MOD_AM, 1U, ptune, 2U);
+}
+
+bool tef6686_tune_ssb(uint32_t khz, bool usb)
+{
+    return tef6686_tune_ssb_mode(khz, usb ? 1U : 0U);
 }
 
 bool tef6686_tune_air(uint32_t khz)

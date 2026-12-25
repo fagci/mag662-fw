@@ -1106,7 +1106,10 @@ static bool ui_apply_tune(void)
         if (g_radio.sam) return tef6686_tune_am_sam(g_radio.freq);
         return tef6686_tune_am(g_radio.freq);
     }
-    return tef6686_tune_ssb(g_radio.freq, b->mode == BAND_MODE_USB);
+    uint8_t m;
+    if (g_radio.ssb_alt == 0U) m = (b->mode == BAND_MODE_USB) ? 1U : 0U;
+    else m = (uint8_t)(g_radio.ssb_alt + 1U);
+    return tef6686_tune_ssb_mode(g_radio.freq, m);
 }
 static bool ui_apply_all(void)
 {
@@ -1221,7 +1224,13 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     ST7565_FillScreen(0x00U);
     if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
     else if (b->mode == BAND_MODE_AM) PrintSmall(2, 6, "%s %s", b->name, g_radio.sam ? "SAM" : "AM");
-    else PrintSmall(2, 6, "%s %s", b->name, band_mode_name(b->mode));
+    else {
+        const char *mn = band_mode_name(b->mode);
+        if (g_radio.ssb_alt == 1U) mn = "CW";
+        else if (g_radio.ssb_alt == 2U) mn = "RTTY";
+        else if (g_radio.ssb_alt == 3U) mn = "PSK";
+        PrintSmall(2, 6, "%s %s", b->name, mn);
+    }
     if (ui_scanning) PrintSmallEx(126, 6, POS_R, C_FILL, "SCAN");
     else if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
     else PrintSmallEx(126, 6, POS_R, C_FILL, "V%d", (int)g_radio.volume);
@@ -1451,9 +1460,15 @@ static void cmd_ui(void)
                         (void)ui_do_scan(1, &t_ms, &level, batt_mv);
                         v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
-                    } else if (i == 5U) { /* PB5 long: toggle SAM on AM bands */
-                        if (band_at(g_radio.band)->mode == BAND_MODE_AM) {
+                    } else if (i == 5U) { /* PB5 long: SAM on AM, alt modes on SSB */
+                        const Band *bb = band_at(g_radio.band);
+                        if (bb->mode == BAND_MODE_AM) {
                             g_radio.sam = !g_radio.sam;
+                            (void)ui_apply_all();
+                            state_mark_global(t_ms);
+                            changed = true;
+                        } else if (bb->mode == BAND_MODE_LSB || bb->mode == BAND_MODE_USB) {
+                            g_radio.ssb_alt = (uint8_t)((g_radio.ssb_alt + 1U) & 3U);
                             (void)ui_apply_all();
                             state_mark_global(t_ms);
                             changed = true;
