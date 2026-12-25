@@ -1189,19 +1189,13 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     ui_draw_battery(batt_mv);
     if (batt_mv > 0U) {
         uint32_t tenths = ((uint32_t)batt_mv + 50UL) / 100UL;
+        uint32_t whole = tenths / 10UL;
         char out[8];
         uint8_t oi = 0U;
-        if (tenths >= 100U) {
-            uint32_t whole = tenths / 10UL;
-            if (whole >= 10U) out[oi++] = (char)('0' + (whole / 10U) % 10U);
-            out[oi++] = (char)('0' + whole % 10U);
-            out[oi++] = '.';
-            out[oi++] = (char)('0' + tenths % 10U);
-        } else {
-            out[oi++] = '0';
-            out[oi++] = '.';
-            out[oi++] = (char)('0' + tenths % 10U);
-        }
+        if (whole >= 10U) out[oi++] = (char)('0' + (whole / 10U) % 10U);
+        out[oi++] = (char)('0' + whole % 10U);
+        out[oi++] = '.';
+        out[oi++] = (char)('0' + tenths % 10U);
         out[oi++] = 'V';
         out[oi] = '\0';
         PrintSmallEx(94, 6, POS_R, C_FILL, "%s", out);
