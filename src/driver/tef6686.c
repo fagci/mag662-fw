@@ -711,9 +711,11 @@ bool tef6686_set_softmute(bool on)
     return tef6686_set_cmd(TEF_MOD_FM, 45U, p, 2U);
 }
 
-bool tef6686_set_noise_blanker(bool on)
+bool tef6686_set_noise_blanker(uint8_t level)
 {
-    uint16_t p[2] = { on ? 1U : 0U, 1000U };
+    uint16_t mode = (level == 0U) ? 0U : 1U;
+    uint16_t start = (level == 0U) ? 1000U : (uint16_t)(level * 20U * 10U);
+    uint16_t p[2] = { mode, start };
     return tef6686_set_cmd(TEF_MOD_FM, 23U, p, 2U);
 }
 
@@ -745,10 +747,37 @@ bool tef6686_set_am_cochannel(uint8_t idx)
         uint16_t p[4] = { 0U, 2U, 0U, 0U };
         return tef6686_set_cmd(TEF_MOD_AM, 14U, p, 4U);
     }
-    uint16_t start = (idx == 1U) ? 500U : 1000U;
-    uint16_t level = (idx == 1U) ? 1U : 2U;
-    uint16_t p[4] = { 1U, 2U, start, level };
+    static const uint16_t starts[3] = { 200U, 500U, 1000U };
+    static const uint16_t levels[3] = { 1U, 1U, 2U };
+    uint8_t i = (idx > 3U) ? 2U : (uint8_t)(idx - 1U);
+    uint16_t p[4] = { 1U, 2U, starts[i], levels[i] };
     return tef6686_set_cmd(TEF_MOD_AM, 14U, p, 4U);
+}
+
+bool tef6686_set_stereo_thr(uint8_t idx)
+{
+    if (idx == 0U) return true;
+    static const uint16_t starts[4] = { 0U, 100U, 200U, 400U };
+    uint8_t i = (idx > 3U) ? 3U : idx;
+    uint16_t st[3] = { 3U, starts[i], 60U };
+    if (!tef6686_set_cmd(TEF_MOD_FM, 62U, st, 3U)) return false;
+    uint16_t noise[3] = { 3U, 240U, 200U };
+    if (!tef6686_set_cmd(TEF_MOD_FM, 63U, noise, 3U)) return false;
+    uint16_t mph[3] = { 3U, 240U, 200U };
+    return tef6686_set_cmd(TEF_MOD_FM, 64U, mph, 3U);
+}
+
+bool tef6686_set_fmsi(bool on)
+{
+    uint16_t p[1] = { on ? 1U : 0U };
+    if (!tef6686_set_cmd(TEF_MOD_FM, 32U, p, 1U)) return false;
+    if (!on) return true;
+    uint16_t bt[2] = { 10U, 10U };
+    if (!tef6686_set_cmd(TEF_MOD_FM, 90U, bt, 2U)) return false;
+    uint16_t bg[4] = { 700U, 600U, 500U, 400U };
+    if (!tef6686_set_cmd(TEF_MOD_FM, 91U, bg, 4U)) return false;
+    uint16_t bb[4] = { 100U, 75U, 50U, 25U };
+    return tef6686_set_cmd(TEF_MOD_FM, 92U, bb, 4U);
 }
 
 bool tef6686_set_fm_agc(uint16_t agc)

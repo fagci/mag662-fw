@@ -73,6 +73,9 @@ static uint32_t pack_extra(void)
 {
     uint32_t v = (uint32_t)(g_radio.nb_am & 7U);
     v |= ((uint32_t)(g_radio.am_coch & 3U)) << 3;
+    v |= ((uint32_t)(g_radio.nb_fm & 7U)) << 5;
+    v |= ((uint32_t)(g_radio.stereo_idx & 3U)) << 8;
+    if (g_radio.fmsi) v |= (1UL << 10);
     return v;
 }
 
@@ -108,6 +111,9 @@ void state_init(void)
     g_radio.scan_thr = 3U;
     g_radio.nb_am = 0U;
     g_radio.am_coch = 0U;
+    g_radio.nb_fm = 0U;
+    g_radio.stereo_idx = 0U;
+    g_radio.fmsi = false;
     if (valid || old) {
         unpack_global(eeprom_read32(STORE_OFF_GLOBAL));
         if (g_radio.band >= count) g_radio.band = bands_default_index();
@@ -141,7 +147,11 @@ void state_init(void)
         g_radio.nb_am = (uint8_t)(ex & 7U);
         if (g_radio.nb_am > 5U) g_radio.nb_am = 0U;
         g_radio.am_coch = (uint8_t)((ex >> 3) & 3U);
-        if (g_radio.am_coch > 2U) g_radio.am_coch = 0U;
+        if (g_radio.am_coch > 3U) g_radio.am_coch = 0U;
+        g_radio.nb_fm = (uint8_t)((ex >> 5) & 7U);
+        if (g_radio.nb_fm > 5U) g_radio.nb_fm = 0U;
+        g_radio.stereo_idx = (uint8_t)((ex >> 8) & 3U);
+        g_radio.fmsi = ((ex >> 10) & 1U) != 0U;
         if (g_radio.free_mod >= 10U) g_radio.free_mod = 0U;
         if (g_radio.free_step >= 12U) g_radio.free_step = 3U;
         uint32_t ff = eeprom_read32(STORE_OFF_FREE_FREQ);

@@ -27,6 +27,9 @@ typedef struct {
     uint8_t scan_thr;
     uint8_t nb_am;
     uint8_t am_coch;
+    uint8_t nb_fm;
+    uint8_t stereo_idx;
+    bool fmsi;
     bool free_mode;
     bool free_input;
     uint8_t free_mod;

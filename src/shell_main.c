@@ -20,6 +20,17 @@ static uint16_t adc_read_ch(uint8_t ch);
 
 static void delay_cycles(volatile uint32_t n) { while (n-- > 0U) {} }
 
+static void systick_init_ms(void)
+{
+    SysTick->LOAD = 15999U;
+    SysTick->VAL = 0U;
+    SysTick->CTRL = 5U;
+}
+static void wait_ms_1(void)
+{
+    while ((SysTick->CTRL & (1UL << 16)) == 0U) {}
+}
+
 /* ---------------- UART1 PA9/PA10, 115200 8E1 ---------------- */
 static void usart1_init(void)
 {
@@ -145,735 +156,6 @@ static void gpio_analog(GPIO_TypeDef *port, uint8_t pin)
     port->MODER |= (3UL << shift);
 }
 
-/* ---------------- Pin scan ---------------- */
-typedef struct {
-    GPIO_TypeDef *port;
-    uint8_t pin;
-    char name[5];
-    uint8_t up, dn, is_float;
-} pin_info_t;
-static pin_info_t pins[40];
-static uint8_t pin_count;
-
-static void add_pin(GPIO_TypeDef *port, char port_letter, uint8_t pin)
-{
-    pin_info_t *p = &pins[pin_count++];
-    p->port = port; p->pin = pin;
-    p->name[0] = 'P'; p->name[1] = port_letter;
-    if (pin >= 10U) {
-        p->name[2] = '1'; p->name[3] = (char)('0' + (pin - 10U)); p->name[4] = '\0';
-    } else {
-        p->name[2] = (char)('0' + pin); p->name[3] = '\0';
-    }
-}
-static void build_pin_list(void)
-{
-    pin_count = 0U;
-    for (uint8_t i = 0; i < 16U; i++) {
-        if (i == 9U || i == 10U || i == 13U || i == 14U) continue;
-        add_pin(GPIOA, 'A', i);
-    }
-    for (uint8_t i = 0; i < 16U; i++) add_pin(GPIOB, 'B', i);
-    add_pin(GPIOC, 'C', 13U);
-}
-static void update_pins(void)
-{
-    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN | RCC_IOPENR_GPIOCEN;
-    for (uint8_t i = 0; i < pin_count; i++) {
-        pin_info_t *p = &pins[i];
-        uint32_t shift = (uint32_t)p->pin * 2U;
-        uint32_t mask = 1UL << p->pin;
-        p->port->MODER = (p->port->MODER & ~(3UL << shift));
-        p->port->PUPDR = (p->port->PUPDR & ~(3UL << shift)) | (1UL << shift);
-        delay_cycles(200U);
-        p->up = (p->port->IDR & mask) ? 1U : 0U;
-        p->port->PUPDR = (p->port->PUPDR & ~(3UL << shift)) | (2UL << shift);
-        delay_cycles(200U);
-        p->dn = (p->port->IDR & mask) ? 1U : 0U;
-        p->port->PUPDR &= ~(3UL << shift);
-        p->port->MODER |= (3UL << shift);
-        p->is_float = (p->up == 1U && p->dn == 0U) ? 1U : 0U;
-    }
-}
-static void cmd_pins(void)
-{
-    build_pin_list();
-    update_pins();
-    for (uint8_t i = 0; i < pin_count; i++) {
-        const pin_info_t *p = &pins[i];
-        uart_puts(p->name);
-        uart_puts(" up="); uart_u8(p->up);
-        uart_puts(" dn="); uart_u8(p->dn);
-        uart_puts(" ");
-        if (p->up == 1U && p->dn == 0U) uart_puts("FLOAT");
-        else if (p->up == 0U && p->dn == 0U) uart_puts("LOW");
-        else if (p->up == 1U && p->dn == 1U) uart_puts("HIGH");
-        else uart_puts("WEIRD");
-        uart_puts("\r\n");
-    }
-}
-
-/* ---------------- SPI scan ---------------- */
-static uint8_t spi_xfer(SPI_TypeDef *spi, uint8_t value)
-{
-    while ((spi->SR & SPI_SR_TXE) == 0U) {}
-    spi->DR = value;
-    while ((spi->SR & SPI_SR_RXNE) == 0U) {}
-    return (uint8_t)spi->DR;
-}
-static uint8_t disp_spi_mode3;
-
-static void spi_init(SPI_TypeDef *spi)
-{
-    spi->CR1 = 0U; spi->CR2 = 0U;
-    uint32_t cr1 = SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI |
-                   SPI_CR1_BR_0 | SPI_CR1_BR_1 | SPI_CR1_SPE;
-    if (disp_spi_mode3) cr1 |= SPI_CR1_CPOL | SPI_CR1_CPHA;
-    spi->CR1 = cr1;
-}
-static uint8_t pin_is_spi_pin(const pin_info_t *p, uint8_t spi_index)
-{
-    if (spi_index == 0U) return (p->port == GPIOA && (p->pin == 5U || p->pin == 6U || p->pin == 7U));
-    if (spi_index == 1U) return (p->port == GPIOB && (p->pin == 3U || p->pin == 4U || p->pin == 5U));
-    return (p->port == GPIOB && (p->pin == 13U || p->pin == 14U || p->pin == 15U));
-}
-static void spi_scan_bus(SPI_TypeDef *spi, uint8_t spi_index, const char *label)
-{
-    if (spi_index == 0U) {
-        gpio_af(GPIOA, 5U, 0U, 0U); gpio_af(GPIOA, 6U, 0U, 2U); gpio_af(GPIOA, 7U, 0U, 0U);
-        RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    } else if (spi_index == 1U) {
-        gpio_af(GPIOB, 3U, 0U, 0U); gpio_af(GPIOB, 4U, 0U, 2U); gpio_af(GPIOB, 5U, 0U, 0U);
-        RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    } else {
-        gpio_af(GPIOB, 13U, 0U, 0U); gpio_af(GPIOB, 14U, 0U, 2U); gpio_af(GPIOB, 15U, 0U, 0U);
-        RCC->APB1ENR |= RCC_APB1ENR_SPI2EN;
-    }
-    spi_init(spi);
-    uart_puts("SPI "); uart_puts(label); uart_puts(":\r\n");
-    uint8_t tried = 0U, found = 0U;
-    const uint8_t tx[4] = {0x00U, 0xFFU, 0xAAU, 0x55U};
-    for (uint8_t i = 0; i < pin_count; i++) {
-        const pin_info_t *p = &pins[i];
-        if (!p->is_float || pin_is_spi_pin(p, spi_index)) continue;
-        tried++;
-        gpio_out(p->port, p->pin, 1U);
-        delay_cycles(50U);
-        gpio_out(p->port, p->pin, 0U);
-        delay_cycles(50U);
-        uint8_t rx[4];
-        for (uint8_t j = 0; j < 4U; j++) rx[j] = spi_xfer(spi, tx[j]);
-        while ((spi->SR & SPI_SR_BSY) != 0U) {}
-        gpio_out(p->port, p->pin, 1U);
-        gpio_analog(p->port, p->pin);
-        uint8_t any = 0U;
-        for (uint8_t j = 0; j < 4U; j++) if (rx[j] != 0U) any = 1U;
-        if (any) {
-            found++;
-            uart_puts("  CS="); uart_puts(p->name); uart_puts(" rx=");
-            for (uint8_t j = 0; j < 4U; j++) { if (j) uart_putc(' '); uart_hex8(rx[j]); }
-            uart_puts("\r\n");
-        }
-    }
-    spi->CR1 = 0U;
-    uart_puts("  tried="); uart_u8(tried);
-    uart_puts(" found="); uart_u8(found); uart_puts("\r\n");
-}
-static void cmd_spi(void)
-{
-    build_pin_list();
-    update_pins();
-    spi_scan_bus(SPI1, 0U, "1(PA5/6/7)");
-    spi_scan_bus(SPI1, 1U, "1(PB3/4/5)");
-    spi_scan_bus(SPI2, 2U, "2(PB13/14/15)");
-}
-
-/* ---------------- I2C scan ---------------- */
-static uint8_t i2c_probe_addr(I2C_TypeDef *i2c, uint8_t addr7)
-{
-    uint32_t t;
-    for (t = 0; t < 50000U; t++) if ((i2c->ISR & I2C_ISR_BUSY) == 0U) break;
-    if ((i2c->ISR & I2C_ISR_BUSY) != 0U) return 0U;
-    i2c->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF | I2C_ICR_BERRCF | I2C_ICR_ARLOCF | I2C_ICR_OVRCF;
-    i2c->CR2 = ((uint32_t)addr7 << 1) | (1UL << I2C_CR2_NBYTES_Pos) | I2C_CR2_START | I2C_CR2_AUTOEND;
-    uint8_t nack = 0U, done = 0U;
-    for (t = 0; t < 50000U; t++) {
-        uint32_t isr = i2c->ISR;
-        if (isr & I2C_ISR_NACKF) { nack = 1U; done = 1U; break; }
-        if (isr & I2C_ISR_TXIS) i2c->TXDR = 0U;
-        if (isr & I2C_ISR_STOPF) { done = 1U; break; }
-    }
-    for (t = 0; t < 50000U; t++) {
-        uint32_t isr = i2c->ISR;
-        if (isr & I2C_ISR_NACKF) nack = 1U;
-        if (isr & I2C_ISR_STOPF) { done = 1U; break; }
-    }
-    i2c->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF | I2C_ICR_BERRCF | I2C_ICR_ARLOCF | I2C_ICR_OVRCF;
-    return (done != 0U && nack == 0U) ? 1U : 0U;
-}
-static void i2c_scan_bus(uint8_t bus_index, const char *label)
-{
-    I2C_TypeDef *i2c;
-    if (bus_index == 0U) {
-        i2c = I2C1;
-        RCC->APB1RSTR |= RCC_APB1RSTR_I2C1RST; RCC->APB1RSTR &= ~RCC_APB1RSTR_I2C1RST;
-        RCC->APB1ENR |= RCC_APB1ENR_I2C1EN;
-        gpio_af_od(GPIOB, 6U, 1U); gpio_af_od(GPIOB, 7U, 1U);
-    } else {
-        i2c = I2C2;
-        RCC->APB1RSTR |= RCC_APB1RSTR_I2C2RST; RCC->APB1RSTR &= ~RCC_APB1RSTR_I2C2RST;
-        RCC->APB1ENR |= RCC_APB1ENR_I2C2EN;
-        if (bus_index == 1U) { gpio_af_od(GPIOB, 10U, 6U); gpio_af_od(GPIOB, 11U, 6U); }
-        else { gpio_af_od(GPIOB, 13U, 6U); gpio_af_od(GPIOB, 14U, 6U); }
-    }
-    i2c->CR1 = 0U;
-    i2c->TIMINGR = 0x30420F13U;
-    i2c->CR2 = 0U;
-    i2c->CR1 = I2C_CR1_PE;
-    uart_puts("I2C "); uart_puts(label); uart_puts(":\r\n");
-    uint8_t found = 0U;
-    for (uint8_t a = 0x08U; a <= 0x77U; a++) {
-        if (i2c_probe_addr(i2c, a)) {
-            uart_puts("  ACK 0x"); uart_hex8(a); uart_puts("\r\n"); found++;
-        }
-    }
-    uart_puts("  found="); uart_u8(found); uart_puts("\r\n");
-    i2c->CR1 = 0U;
-    if (bus_index == 0U) { gpio_analog(GPIOB, 6U); gpio_analog(GPIOB, 7U); }
-    else if (bus_index == 1U) { gpio_analog(GPIOB, 10U); gpio_analog(GPIOB, 11U); }
-    else { gpio_analog(GPIOB, 13U); gpio_analog(GPIOB, 14U); }
-}
-static void cmd_i2c(void)
-{
-    i2c_scan_bus(0U, "1(PB6/7)");
-    i2c_scan_bus(1U, "2(PB10/11)");
-    i2c_scan_bus(2U, "2(PB13/14)");
-}
-
-/* ---------------- Display probe (SPI1 PA5=SCK PA7=MOSI) ---------------- */
-typedef struct { GPIO_TypeDef *port; uint8_t pin; const char *name; } dpin_t;
-static const dpin_t cand_pins[] = {
-    { GPIOA, 4U, "PA4" }, { GPIOA, 6U, "PA6" }, { GPIOA, 1U, "PA1" },
-    { GPIOA, 2U, "PA2" }, { GPIOA, 12U, "PA12" }, { GPIOA, 15U, "PA15" },
-};
-static const dpin_t cand_high[] = {
-    { GPIOA, 0U, "PA0" }, { GPIOA, 8U, "PA8" }, { GPIOA, 11U, "PA11" },
-    { GPIOB, 12U, "PB12" }, { GPIOB, 14U, "PB14" },
-};
-static const dpin_t cand_float[] = {
-    { GPIOA, 1U, "PA1" }, { GPIOA, 2U, "PA2" }, { GPIOA, 4U, "PA4" },
-    { GPIOA, 5U, "PA5" }, { GPIOA, 6U, "PA6" }, { GPIOA, 7U, "PA7" },
-    { GPIOA, 12U, "PA12" }, { GPIOA, 15U, "PA15" },
-    { GPIOB, 0U, "PB0" }, { GPIOB, 1U, "PB1" }, { GPIOB, 3U, "PB3" },
-    { GPIOB, 4U, "PB4" }, { GPIOB, 5U, "PB5" }, { GPIOB, 8U, "PB8" },
-    { GPIOB, 9U, "PB9" }, { GPIOB, 10U, "PB10" }, { GPIOB, 11U, "PB11" },
-    { GPIOC, 13U, "PC13" },
-};
-static const dpin_t cand_all[] = {
-    { GPIOA, 1U, "PA1" }, { GPIOA, 2U, "PA2" }, { GPIOA, 4U, "PA4" },
-    { GPIOA, 5U, "PA5" }, { GPIOA, 6U, "PA6" }, { GPIOA, 7U, "PA7" },
-    { GPIOA, 12U, "PA12" }, { GPIOA, 15U, "PA15" },
-    { GPIOB, 0U, "PB0" }, { GPIOB, 1U, "PB1" }, { GPIOB, 3U, "PB3" },
-    { GPIOB, 4U, "PB4" }, { GPIOB, 5U, "PB5" }, { GPIOB, 8U, "PB8" },
-    { GPIOB, 9U, "PB9" }, { GPIOB, 10U, "PB10" }, { GPIOB, 11U, "PB11" },
-    { GPIOC, 13U, "PC13" },
-    { GPIOA, 0U, "PA0" }, { GPIOA, 8U, "PA8" }, { GPIOA, 11U, "PA11" },
-    { GPIOB, 2U, "PB2" }, { GPIOB, 12U, "PB12" }, { GPIOB, 13U, "PB13" },
-    { GPIOB, 14U, "PB14" }, { GPIOB, 15U, "PB15" },
-};
-#define CAND_COUNT (sizeof(cand_pins)/sizeof(cand_pins[0]))
-#define HIGH_COUNT (sizeof(cand_high)/sizeof(cand_high[0]))
-#define FLOAT_COUNT (sizeof(cand_float)/sizeof(cand_float[0]))
-#define ALL_COUNT (sizeof(cand_all)/sizeof(cand_all[0]))
-
-static SPI_TypeDef *disp_spi;
-
-static void lcd_cmd_pin(const dpin_t *cs, const dpin_t *dc, uint8_t b)
-{
-    gpio_out(dc->port, dc->pin, 0U);
-    gpio_out(cs->port, cs->pin, 0U);
-    spi_xfer(disp_spi, b);
-}
-static void lcd_data_pin(const dpin_t *cs, const dpin_t *dc, uint8_t b)
-{
-    gpio_out(dc->port, dc->pin, 1U);
-    gpio_out(cs->port, cs->pin, 0U);
-    spi_xfer(disp_spi, b);
-}
-static void lcd_send_init(const dpin_t *cs, const dpin_t *dc)
-{
-    static const uint8_t init_cmds[] = {
-        0xE2U, 0xAEU, 0x40U, 0xA0U, 0xA6U, 0xA2U, 0xC0U, 0x25U,
-        0x81U, 0x20U, 0x2FU, 0xF8U, 0x00U
-    };
-    for (uint32_t i = 0; i < sizeof(init_cmds); i++) lcd_cmd_pin(cs, dc, init_cmds[i]);
-    delay_cycles(200000U);
-    lcd_cmd_pin(cs, dc, 0xAFU);
-}
-
-static void lcd_fill_pattern(const dpin_t *cs, const dpin_t *dc)
-{
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_pin(cs, dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_pin(cs, dc, 0x10U);
-        lcd_cmd_pin(cs, dc, 0x00U);
-        uint8_t val = (page < 4U) ? 0xFFU : 0x00U;
-        for (uint16_t col = 0; col < 128U; col++) lcd_data_pin(cs, dc, val);
-    }
-}
-
-static void lcd_init_and_fill(const dpin_t *cs, const dpin_t *dc, const dpin_t *rst)
-{
-    gpio_out(cs->port, cs->pin, 1U);
-    gpio_out(dc->port, dc->pin, 0U);
-    gpio_out(rst->port, rst->pin, 1U);
-    delay_cycles(2000U);
-    gpio_out(rst->port, rst->pin, 0U);
-    delay_cycles(20000U);
-    gpio_out(rst->port, rst->pin, 1U);
-    delay_cycles(20000U);
-    lcd_send_init(cs, dc);
-    lcd_fill_pattern(cs, dc);
-    gpio_out(cs->port, cs->pin, 1U);
-}
-
-static void lcd_init_and_fill_norst(const dpin_t *cs, const dpin_t *dc)
-{
-    gpio_out(cs->port, cs->pin, 1U);
-    gpio_out(dc->port, dc->pin, 0U);
-    delay_cycles(2000U);
-    lcd_send_init(cs, dc);
-    lcd_fill_pattern(cs, dc);
-    gpio_out(cs->port, cs->pin, 1U);
-}
-
-static void dpin_restore(const dpin_t *p)
-{
-    gpio_analog(p->port, p->pin);
-}
-
-static void lcd_off(const dpin_t *cs, const dpin_t *dc)
-{
-    gpio_out(dc->port, dc->pin, 0U);
-    gpio_out(cs->port, cs->pin, 0U);
-    spi_xfer(disp_spi, 0xAEU);
-    gpio_out(cs->port, cs->pin, 1U);
-}
-static void cmd_disp(uint8_t mode)
-{
-    uint8_t pair_mode = 0U;
-    uint8_t all_mode = 0U;
-    if (mode == 0U || mode == 4U || mode == 7U) {
-        disp_spi = SPI1;
-        gpio_af(GPIOA, 5U, 0U, 0U);
-        gpio_af(GPIOA, 7U, 0U, 0U);
-        RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    } else if (mode == 1U || mode == 5U || mode == 8U) {
-        disp_spi = SPI1;
-        gpio_af(GPIOB, 3U, 0U, 0U);
-        gpio_af(GPIOB, 5U, 0U, 0U);
-        RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    } else {
-        disp_spi = SPI2;
-        gpio_af(GPIOB, 13U, 0U, 0U);
-        gpio_af(GPIOB, 15U, 0U, 0U);
-        RCC->APB1ENR |= RCC_APB1ENR_SPI2EN;
-    }
-    if (mode >= 4U) pair_mode = 1U;
-    if (mode >= 7U) all_mode = 1U;
-
-    spi_init(disp_spi);
-    uint16_t idx = 0U;
-    if (pair_mode == 0U) {
-        const dpin_t *cands = cand_pins;
-        uint32_t cand_count = CAND_COUNT;
-        if (mode == 3U) { cands = cand_high; cand_count = HIGH_COUNT; }
-        for (uint32_t ci = 0; ci < cand_count; ci++) {
-            for (uint32_t di = 0; di < cand_count; di++) {
-                if (di == ci) continue;
-                for (uint32_t ri = 0; ri < cand_count; ri++) {
-                    if (ri == ci || ri == di) continue;
-                    uart_puts("TRY "); uart_u8((uint8_t)idx);
-                    uart_puts(" CS="); uart_puts(cands[ci].name);
-                    uart_puts(" DC="); uart_puts(cands[di].name);
-                    uart_puts(" RST="); uart_puts(cands[ri].name); uart_puts("\r\n");
-                    lcd_init_and_fill(&cands[ci], &cands[di], &cands[ri]);
-                    delay_cycles(1200000U);
-                    uart_puts("OFF "); uart_u8((uint8_t)idx); uart_puts("\r\n");
-                    lcd_off(&cands[ci], &cands[di]);
-                    dpin_restore(&cands[ci]); dpin_restore(&cands[di]); dpin_restore(&cands[ri]);
-                    idx++;
-                }
-            }
-        }
-    } else {
-        /* Pair scan: CS/DC over candidate pins, RST untouched (held high in all_mode) */
-        dpin_t list[32];
-        uint32_t n = 0U;
-        const dpin_t *src = all_mode ? cand_all : cand_float;
-        uint32_t src_n = all_mode ? ALL_COUNT : FLOAT_COUNT;
-        for (uint32_t i = 0; i < src_n; i++) {
-            const dpin_t *p = &src[i];
-            if ((mode == 4U || mode == 7U) && p->port == GPIOA && (p->pin == 5U || p->pin == 7U)) continue;
-            if ((mode == 5U || mode == 8U) && p->port == GPIOB && (p->pin == 3U || p->pin == 5U)) continue;
-            if ((mode == 6U || mode == 9U) && p->port == GPIOB && (p->pin == 13U || p->pin == 15U)) continue;
-            list[n++] = *p;
-        }
-        for (uint32_t i = 0; i < n; i++) {
-            if (all_mode) gpio_out(list[i].port, list[i].pin, 1U);
-            else gpio_analog(list[i].port, list[i].pin);
-        }
-        for (uint32_t ci = 0; ci < n; ci++) {
-            for (uint32_t di = 0; di < n; di++) {
-                if (di == ci) continue;
-                uart_puts("TRY "); uart_u8((uint8_t)idx);
-                uart_puts(" CS="); uart_puts(list[ci].name);
-                uart_puts(" DC="); uart_puts(list[di].name);
-                uart_puts(" RST=-\r\n");
-                lcd_init_and_fill_norst(&list[ci], &list[di]);
-                delay_cycles(all_mode ? 300000U : 800000U);
-                uart_puts("OFF "); uart_u8((uint8_t)idx); uart_puts("\r\n");
-                lcd_off(&list[ci], &list[di]);
-                if (all_mode) {
-                    gpio_out(list[ci].port, list[ci].pin, 1U);
-                    gpio_out(list[di].port, list[di].pin, 1U);
-                } else {
-                    dpin_restore(&list[ci]); dpin_restore(&list[di]);
-                }
-                idx++;
-            }
-        }
-        if (all_mode) {
-            for (uint32_t i = 0; i < n; i++) gpio_analog(list[i].port, list[i].pin);
-        }
-    }
-    disp_spi->CR1 = 0U;
-}
-
-static void cmd_disp24(void)
-{
-    /* Reproduce combo 24 from mode 7: SPI1 PA5/PA7, CS=PA2, DC=PA4, RST held high */
-    disp_spi = SPI1;
-    gpio_af(GPIOA, 5U, 0U, 0U);
-    gpio_af(GPIOA, 7U, 0U, 0U);
-    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    spi_init(disp_spi);
-    for (uint32_t i = 0; i < ALL_COUNT; i++) {
-        if (cand_all[i].port == GPIOA && (cand_all[i].pin == 5U || cand_all[i].pin == 7U)) continue;
-        gpio_out(cand_all[i].port, cand_all[i].pin, 1U);
-    }
-    gpio_out(GPIOA, 3U, 1U); /* backlight on */
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    uart_puts("DISP24 ON\r\n");
-    lcd_init_and_fill_norst(&cs, &dc);
-    delay_cycles(5000000U);
-    uart_puts("DISP24 OFF\r\n");
-    lcd_off(&cs, &dc);
-    for (uint32_t i = 0; i < ALL_COUNT; i++) gpio_analog(cand_all[i].port, cand_all[i].pin);
-    disp_spi->CR1 = 0U;
-}
-
-static void cmd_dispmin(void)
-{
-    /* Minimal hookup: SPI1 PA5/PA7, CS=PA2, DC=PA4, backlight PA3; other pins untouched */
-    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN |
-                   RCC_IOPENR_GPIOCEN | RCC_IOPENR_GPIOHEN;
-    disp_spi = SPI1;
-    gpio_af(GPIOA, 5U, 0U, 0U);
-    gpio_af(GPIOA, 7U, 0U, 0U);
-    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    spi_init(disp_spi);
-    gpio_out(GPIOA, 3U, 1U); /* backlight */
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    uart_puts("DISPMIN ON\r\n");
-    lcd_init_and_fill_norst(&cs, &dc);
-    delay_cycles(5000000U);
-    uart_puts("DISPMIN OFF\r\n");
-    lcd_off(&cs, &dc);
-    dpin_restore(&cs); dpin_restore(&dc);
-    disp_spi->CR1 = 0U;
-}
-
-static void lcd_setup_found(void)
-{
-    disp_spi = SPI1;
-    gpio_af(GPIOA, 5U, 0U, 0U);
-    gpio_af(GPIOA, 7U, 0U, 0U);
-    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    spi_init(disp_spi);
-    gpio_out(GPIOA, 3U, 1U); /* backlight on */
-    gpio_out(GPIOA, 2U, 1U); /* CS high */
-    gpio_out(GPIOA, 4U, 0U); /* DC low */
-    gpio_out(GPIOA, 1U, 1U); /* RST high */
-    delay_cycles(5000U);
-    gpio_out(GPIOA, 1U, 0U); /* reset pulse */
-    delay_cycles(50000U);
-    gpio_out(GPIOA, 1U, 1U);
-    delay_cycles(50000U);
-}
-
-static void cmd_lcdtest(void)
-{
-    lcd_setup_found();
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    lcd_send_init(&cs, &dc);
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_pin(&cs, &dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_pin(&cs, &dc, 0x10U);
-        lcd_cmd_pin(&cs, &dc, 0x00U);
-        for (uint16_t col = 0; col < 128U; col++) {
-            uint8_t v = 0x00U;
-            if (page == 0U || page == 7U || col == 0U || col == 127U) v = 0xFFU;
-            lcd_data_pin(&cs, &dc, v);
-        }
-    }
-    uart_puts("LCDTEST DONE\r\n");
-}
-
-static void lcd_clear_white(const dpin_t *cs, const dpin_t *dc)
-{
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_pin(cs, dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_pin(cs, dc, 0x10U);
-        lcd_cmd_pin(cs, dc, 0x00U);
-        for (uint16_t col = 0; col < 128U; col++) lcd_data_pin(cs, dc, 0x00U);
-    }
-}
-
-static void cmd_lcdclear(void)
-{
-    lcd_setup_found();
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    lcd_send_init(&cs, &dc);
-    lcd_clear_white(&cs, &dc);
-    uart_puts("LCD CLEAR\r\n");
-}
-
-static void lcd_draw_border(const dpin_t *cs, const dpin_t *dc)
-{
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_pin(cs, dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_pin(cs, dc, 0x10U);
-        lcd_cmd_pin(cs, dc, 0x00U);
-        for (uint16_t col = 0; col < 128U; col++) {
-            uint8_t v = (page == 0U || page == 7U || col == 0U || col == 127U) ? 0xFFU : 0x00U;
-            lcd_data_pin(cs, dc, v);
-        }
-    }
-}
-
-static void cmd_lcdtune(void)
-{
-    lcd_setup_found();
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    lcd_send_init(&cs, &dc);
-    lcd_draw_border(&cs, &dc);
-    for (;;) {
-        for (uint8_t v = 0U; v < 64U; v++) {
-            lcd_cmd_pin(&cs, &dc, 0x81U);
-            lcd_cmd_pin(&cs, &dc, v);
-            uart_puts("CONTRAST "); uart_hex8(v); uart_puts("\r\n");
-            delay_cycles(2000000U);
-            if ((USART1->ISR & USART_ISR_RXNE) != 0U) {
-                (void)USART1->RDR;
-                uart_puts("TUNE DONE\r\n");
-                return;
-            }
-        }
-    }
-}
-
-static void cmd_demo(void)
-{
-    ST7565_Init();
-    ST7565_FillScreen(0);
-    ST7565_Blit();
-    DrawRect(0, 0, LCD_WIDTH, LCD_HEIGHT, C_FILL);
-    PrintSmall(4, 10, "MAG662");
-    PrintMedium(4, 24, "TEF6686");
-    PrintBiggestDigitsEx(64, 44, POS_C, C_FILL, "123.45");
-    ST7565_Blit();
-    uart_puts("DEMO DONE\r\n");
-}
-
-static void cmd_contrast(const char *arg)
-{
-    uint8_t v = 0U;
-    while (*arg >= '0' && *arg <= '9') {
-        v = (uint8_t)(v * 10U + (uint8_t)(*arg - '0'));
-        arg++;
-    }
-    if (v > 15U) v = 15U;
-    ST7565_SetContrast(v);
-    uart_puts("OK\r\n");
-}
-
-static void cmd_lcdblack(void)
-{
-    ST7565_Init();
-    ST7565_FillScreen(0xFFU);
-    ST7565_Blit();
-    uart_puts("LCD BLACK\r\n");
-}
-
-static void cmd_lcdwhite(void)
-{
-    ST7565_Init();
-    ST7565_FillScreen(0x00U);
-    ST7565_Blit();
-    uart_puts("LCD WHITE\r\n");
-}
-
-static void cmd_oldblack(void)
-{
-    lcd_setup_found();
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    lcd_send_init(&cs, &dc);
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_pin(&cs, &dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_pin(&cs, &dc, 0x10U);
-        lcd_cmd_pin(&cs, &dc, 0x00U);
-        for (uint16_t col = 0; col < 128U; col++) lcd_data_pin(&cs, &dc, 0xFFU);
-    }
-    uart_puts("OLD BLACK\r\n");
-}
-
-static void cmd_dcscan(void)
-{
-    static const dpin_t cand[] = {
-        { GPIOA, 4U, "PA4" }, { GPIOA, 6U, "PA6" }, { GPIOA, 12U, "PA12" },
-        { GPIOA, 15U, "PA15" }, { GPIOA, 0U, "PA0" }, { GPIOA, 8U, "PA8" },
-        { GPIOA, 11U, "PA11" },
-        { GPIOB, 0U, "PB0" }, { GPIOB, 1U, "PB1" }, { GPIOB, 2U, "PB2" },
-        { GPIOB, 3U, "PB3" }, { GPIOB, 4U, "PB4" }, { GPIOB, 5U, "PB5" },
-        { GPIOB, 8U, "PB8" }, { GPIOB, 9U, "PB9" }, { GPIOB, 10U, "PB10" },
-        { GPIOB, 11U, "PB11" }, { GPIOB, 12U, "PB12" }, { GPIOB, 13U, "PB13" },
-        { GPIOB, 14U, "PB14" }, { GPIOB, 15U, "PB15" },
-        { GPIOC, 13U, "PC13" }, { GPIOC, 14U, "PC14" }, { GPIOC, 15U, "PC15" },
-        { GPIOH, 0U, "PH0" }, { GPIOH, 1U, "PH1" },
-    };
-    const uint32_t n = sizeof(cand) / sizeof(cand[0]);
-    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN |
-                   RCC_IOPENR_GPIOCEN | RCC_IOPENR_GPIOHEN;
-    disp_spi = SPI1;
-    gpio_af(GPIOA, 5U, 0U, 0U);
-    gpio_af(GPIOA, 7U, 0U, 0U);
-    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    spi_init(disp_spi);
-    gpio_out(GPIOA, 3U, 1U); /* backlight */
-    gpio_out(GPIOA, 1U, 1U); /* RST high */
-    gpio_out(GPIOA, 2U, 1U); /* CS high */
-    for (uint32_t i = 0; i < n; i++) gpio_analog(cand[i].port, cand[i].pin);
-    for (uint32_t i = 0; i < n; i++) {
-        dpin_t dc = cand[i];
-        dpin_t cs = { GPIOA, 2U, "PA2" };
-        gpio_out(dc.port, dc.pin, 0U);
-        uart_puts("TRY "); uart_puts(dc.name); uart_puts("\r\n");
-        (void)uart_getc();
-        lcd_send_init(&cs, &dc);
-        lcd_cmd_pin(&cs, &dc, 0x81U);
-        lcd_cmd_pin(&cs, &dc, 0x1FU);
-        for (uint8_t page = 0; page < 8U; page++) {
-            lcd_cmd_pin(&cs, &dc, (uint8_t)(0xB0U | page));
-            lcd_cmd_pin(&cs, &dc, 0x10U);
-            lcd_cmd_pin(&cs, &dc, 0x00U);
-            for (uint16_t col = 0; col < 128U; col++) lcd_data_pin(&cs, &dc, 0xFFU);
-        }
-        uart_puts("OK "); uart_puts(dc.name); uart_puts("\r\n");
-        (void)uart_getc();
-        gpio_analog(dc.port, dc.pin);
-    }
-    uart_puts("DCSCAN DONE\r\n");
-}
-
-static void cmd_oldzero(void)
-{
-    lcd_setup_found();
-    dpin_t cs = { GPIOA, 2U, "PA2" };
-    dpin_t dc = { GPIOA, 4U, "PA4" };
-    lcd_send_init(&cs, &dc);
-    lcd_cmd_pin(&cs, &dc, 0x81U);
-    lcd_cmd_pin(&cs, &dc, 0x1FU);
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_pin(&cs, &dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_pin(&cs, &dc, 0x10U);
-        lcd_cmd_pin(&cs, &dc, 0x00U);
-        for (uint16_t col = 0; col < 128U; col++) lcd_data_pin(&cs, &dc, 0x00U);
-    }
-    uart_puts("OLD ZERO\r\n");
-}
-
-static void lcd_cmd_dc(const dpin_t *dc, uint8_t b)
-{
-    gpio_out(dc->port, dc->pin, 0U);
-    spi_xfer(disp_spi, b);
-}
-static void lcd_data_dc(const dpin_t *dc, uint8_t b)
-{
-    gpio_out(dc->port, dc->pin, 1U);
-    spi_xfer(disp_spi, b);
-}
-
-static void cmd_dcpa2(void)
-{
-    /* Test hypothesis: CS tied low on board, DC = PA2 */
-    disp_spi = SPI1;
-    gpio_af(GPIOA, 5U, 0U, 0U);
-    gpio_af(GPIOA, 7U, 0U, 0U);
-    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    spi_init(disp_spi);
-    gpio_out(GPIOA, 3U, 1U); /* backlight */
-    gpio_out(GPIOA, 1U, 1U); /* RST high */
-    dpin_t dc = { GPIOA, 2U, "PA2" };
-    gpio_out(dc.port, dc.pin, 0U);
-    static const uint8_t init_old[] = {
-        0xE2U, 0xAEU, 0x40U, 0xA0U, 0xA6U, 0xA2U, 0xC0U, 0x25U,
-        0x81U, 0x1FU, 0x2FU, 0xF8U, 0x00U, 0xAFU
-    };
-    for (uint8_t i = 0; i < sizeof(init_old); i++) lcd_cmd_dc(&dc, init_old[i]);
-    for (uint8_t page = 0; page < 8U; page++) {
-        lcd_cmd_dc(&dc, (uint8_t)(0xB0U | page));
-        lcd_cmd_dc(&dc, 0x10U);
-        lcd_cmd_dc(&dc, 0x00U);
-        for (uint16_t col = 0; col < 128U; col++) lcd_data_dc(&dc, 0xFFU);
-    }
-    uart_puts("DCPA2 DONE\r\n");
-}
-
-/* ---------------- Direct pin control: set PA4 1|0|z ---------------- */
-static void cmd_set(const char *arg)
-{
-    if (arg[0] == '\0') { uart_puts("ERR syntax\r\n"); return; }
-    char port_ch = arg[0];
-    GPIO_TypeDef *port;
-    if (port_ch == 'A') port = GPIOA;
-    else if (port_ch == 'B') port = GPIOB;
-    else if (port_ch == 'C') port = GPIOC;
-    else { uart_puts("ERR port\r\n"); return; }
-    uint32_t i = 1U;
-    uint8_t pin = 0U;
-    uint8_t digits = 0U;
-    while (arg[i] >= '0' && arg[i] <= '9') {
-        pin = (uint8_t)(pin * 10U + (uint8_t)(arg[i] - '0'));
-        i++; digits++;
-    }
-    if (digits == 0U || pin > 15U || arg[i] != ' ') { uart_puts("ERR pin\r\n"); return; }
-    i++;
-    char st = arg[i];
-    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN | RCC_IOPENR_GPIOCEN;
-    if (st == '1') gpio_out(port, pin, 1U);
-    else if (st == '0') gpio_out(port, pin, 0U);
-    else if (st == 'z') gpio_analog(port, pin);
-    else { uart_puts("ERR state\r\n"); return; }
-    uart_puts("OK\r\n");
-}
-
 /* ---------------- TEF6686 ---------------- */
 static void cmd_tefid(void)
 {
@@ -961,72 +243,6 @@ static void cmd_tefstat(void)
     uart_puts(" st="); uart_u8(oks ? 1U : 0U);
     uart_putc(' '); uart_hex8((uint8_t)(status >> 8)); uart_hex8((uint8_t)status);
     uart_puts("\r\n");
-}
-
-/* ---------------- Pin monitor for encoder discovery ---------------- */
-typedef struct { GPIO_TypeDef *port; uint8_t pin; const char *name; } monpin_t;
-static const monpin_t mon_pins[] = {
-    { GPIOA, 0U, "PA0" }, { GPIOA, 4U, "PA4" }, { GPIOA, 6U, "PA6" },
-    { GPIOA, 8U, "PA8" }, { GPIOA, 11U, "PA11" }, { GPIOA, 12U, "PA12" },
-    { GPIOA, 15U, "PA15" }, { GPIOB, 0U, "PB0" }, { GPIOB, 1U, "PB1" },
-    { GPIOB, 2U, "PB2" }, { GPIOB, 3U, "PB3" }, { GPIOB, 4U, "PB4" },
-    { GPIOB, 5U, "PB5" }, { GPIOB, 8U, "PB8" }, { GPIOB, 9U, "PB9" },
-    { GPIOB, 12U, "PB12" }, { GPIOB, 13U, "PB13" }, { GPIOB, 14U, "PB14" },
-    { GPIOB, 15U, "PB15" }, { GPIOC, 13U, "PC13" },
-};
-#define MON_PIN_COUNT (sizeof(mon_pins) / sizeof(mon_pins[0]))
-
-static void systick_init_ms(void)
-{
-    SysTick->LOAD = 15999U;
-    SysTick->VAL = 0U;
-    SysTick->CTRL = 5U; /* ENABLE | CLKSOURCE (processor clock) */
-}
-static void wait_ms_1(void)
-{
-    while ((SysTick->CTRL & (1UL << 16)) == 0U) {}
-}
-
-static void cmd_mon(const char *arg)
-{
-    uint32_t secs = 10U;
-    if (*arg >= '0' && *arg <= '9') {
-        secs = 0U;
-        while (*arg >= '0' && *arg <= '9') { secs = secs * 10U + (uint32_t)(*arg - '0'); arg++; }
-        if (secs == 0U) secs = 1U;
-        if (secs > 60U) secs = 60U;
-    }
-    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN | RCC_IOPENR_GPIOCEN;
-    for (uint8_t i = 0U; i < MON_PIN_COUNT; i++) {
-        const monpin_t *p = &mon_pins[i];
-        uint32_t shift = (uint32_t)p->pin * 2U;
-        p->port->MODER = (p->port->MODER & ~(3UL << shift));
-        p->port->PUPDR = (p->port->PUPDR & ~(3UL << shift)) | (1UL << shift);
-    }
-    uint8_t prev[MON_PIN_COUNT];
-    for (uint8_t i = 0U; i < MON_PIN_COUNT; i++)
-        prev[i] = (mon_pins[i].port->IDR & (1UL << mon_pins[i].pin)) ? 1U : 0U;
-    uart_puts("MON start (");
-    uart_u32(secs);
-    uart_puts("s)\r\n");
-    systick_init_ms();
-    for (uint32_t t = 0U; t < secs * 1000U; t++) {
-        for (uint8_t i = 0U; i < MON_PIN_COUNT; i++) {
-            uint8_t v = (mon_pins[i].port->IDR & (1UL << mon_pins[i].pin)) ? 1U : 0U;
-            if (v != prev[i]) {
-                prev[i] = v;
-                uart_puts(mon_pins[i].name);
-                uart_puts("=");
-                uart_u8(v);
-                uart_puts(" t=");
-                uart_u32(t);
-                uart_puts("\r\n");
-            }
-        }
-        wait_ms_1();
-    }
-    SysTick->CTRL = 0U;
-    uart_puts("MON done\r\n");
 }
 
 /* ---------------- Simple radio UI ---------------- */
@@ -1209,7 +425,7 @@ static void ui_apply_settings(void)
     (void)tef6686_set_deemphasis(us);
     (void)tef6686_set_softmute(g_radio.softmute_on);
     (void)tef6686_set_softmute_am(g_radio.softmute_on);
-    (void)tef6686_set_noise_blanker(g_radio.nb_on);
+    (void)tef6686_set_noise_blanker(g_radio.nb_fm);
     (void)tef6686_set_noise_blanker_am(g_radio.nb_am);
     (void)tef6686_set_am_cochannel(g_radio.am_coch);
     uint8_t fi = g_radio.fm_agc_idx & 3U;
@@ -1221,6 +437,8 @@ static void ui_apply_settings(void)
     if (hi > 5U) hi = 0U;
     (void)tef6686_set_highcut(hi != 0U, hi ? HIGHCUT_HZ[hi] : 4000U);
     (void)tef6686_set_highcut_am(hi != 0U, hi ? HIGHCUT_HZ[hi] : 4000U);
+    (void)tef6686_set_fmsi(g_radio.fmsi);
+    (void)tef6686_set_stereo_thr(g_radio.stereo_idx);
     (void)tef6686_set_mono(g_radio.mono);
 }
 
@@ -1376,6 +594,23 @@ static uint16_t ui_batt_mv(void)
     return (uint16_t)((((uint32_t)raw * vdda_mv) / 4095UL) * 2UL);
 }
 
+static void ui_draw_smeter(int16_t level)
+{
+    FillRect(0, 25, 54, 7, C_CLEAR);
+    if (level <= -200) return;
+    int32_t lv = level;
+    if (lv < 0) lv = 0;
+    if (lv > 600) lv = 600;
+    int w = (int)((lv * 46) / 600);
+    DrawHLine(2, 31, 46, C_FILL);
+    if (w > 0) FillRect(2, 26, w, 5, C_FILL);
+    for (uint8_t i = 1U; i <= 12U; i++) {
+        uint8_t x = (uint8_t)(2 + (i * 46) / 12);
+        uint8_t h = (i == 9U) ? 4U : 2U;
+        FillRect(x, (int16_t)(31 - h), 1, h, C_INVERT);
+    }
+}
+
 static void ui_draw_battery(uint16_t mv)
 {
     if (mv > 0U && mv < 3400U && (((ui_now_ms / 500U) & 1U) != 0U)) return;
@@ -1410,6 +645,7 @@ static void ui_draw_batt_region(uint16_t batt_mv)
 
 static void ui_draw_level_partial(int16_t level)
 {
+    ui_draw_smeter(level);
     FillRect(96, 25, 32, 8, C_CLEAR);
     if (level > -200) PrintSmallEx(126, 31, POS_R, C_FILL, "L %d", (int)(level / 10));
     ST7565_Blit();
@@ -1521,6 +757,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
 {
     const Band *b = band_at(g_radio.band);
     ST7565_FillScreen(0x00U);
+    ui_draw_smeter(level);
     if (g_radio.free_input) {
         PrintSmall(2, 6, "INPUT %s", FREE_MOD_NAMES[ui_free_mod()]);
     } else if (g_radio.free_mode) {
@@ -2058,8 +1295,20 @@ static void ui_bool_get(char *buf, bool v)
 }
 static void ui_soft_get(char *buf) { ui_bool_get(buf, g_radio.softmute_on); }
 static void ui_soft_adj(int8_t dir) { (void)dir; g_radio.softmute_on = !g_radio.softmute_on; (void)tef6686_set_softmute(g_radio.softmute_on); (void)tef6686_set_softmute_am(g_radio.softmute_on); state_mark_global(ui_now_ms); }
-static void ui_nb_get(char *buf) { ui_bool_get(buf, g_radio.nb_on); }
-static void ui_nb_adj(int8_t dir) { (void)dir; g_radio.nb_on = !g_radio.nb_on; (void)tef6686_set_noise_blanker(g_radio.nb_on); state_mark_global(ui_now_ms); }
+static void ui_nb_get(char *buf)
+{
+    if (g_radio.nb_fm == 0U) { buf[0]='O'; buf[1]='f'; buf[2]='f'; buf[3]='\0'; }
+    else { buf[0] = (char)('0' + g_radio.nb_fm); buf[1] = '\0'; }
+}
+static void ui_nb_adj(int8_t dir)
+{
+    uint8_t v = g_radio.nb_fm;
+    if (dir > 0) v = (uint8_t)((v + 1U) % 6U);
+    else v = (v == 0U) ? 5U : (uint8_t)(v - 1U);
+    g_radio.nb_fm = v;
+    (void)tef6686_set_noise_blanker(v);
+    state_mark_global(ui_now_ms);
+}
 static void ui_nbam_get(char *buf)
 {
     if (g_radio.nb_am == 0U) { buf[0]='O'; buf[1]='f'; buf[2]='f'; buf[3]='\0'; }
@@ -2076,15 +1325,15 @@ static void ui_nbam_adj(int8_t dir)
 }
 static void ui_amcoch_get(char *buf)
 {
-    static const char *const names[3] = { "Off", "Low", "High" };
-    uint8_t i = g_radio.am_coch; if (i > 2U) i = 0U;
+    static const char *const names[4] = { "Off", "Low", "Med", "High" };
+    uint8_t i = g_radio.am_coch; if (i > 3U) i = 0U;
     const char *s2 = names[i];
     uint8_t n = 0U; while (s2[n]) { buf[n] = s2[n]; n++; } buf[n] = '\0';
 }
 static void ui_amcoch_adj(int8_t dir)
 {
-    uint8_t v = g_radio.am_coch; if (v > 2U) v = 0U;
-    v = (dir > 0) ? (uint8_t)((v + 1U) % 3U) : (uint8_t)((v == 0U) ? 2U : (v - 1U));
+    uint8_t v = g_radio.am_coch; if (v > 3U) v = 0U;
+    v = (dir > 0) ? (uint8_t)((v + 1U) % 4U) : (uint8_t)((v == 0U) ? 3U : (v - 1U));
     g_radio.am_coch = v;
     (void)tef6686_set_am_cochannel(v);
     state_mark_global(ui_now_ms);
@@ -2165,6 +1414,22 @@ static void ui_hc_adj(int8_t dir)
 }
 static void ui_mono_get(char *buf) { ui_bool_get(buf, g_radio.mono); }
 static void ui_mono_adj(int8_t dir) { (void)dir; g_radio.mono = !g_radio.mono; (void)tef6686_set_mono(g_radio.mono); state_mark_global(ui_now_ms); }
+static void ui_stereo_get(char *buf)
+{
+    static const char *const names[4] = { "Off", "Low", "Med", "High" };
+    const char *s2 = names[g_radio.stereo_idx & 3U];
+    uint8_t n = 0U; while (s2[n]) { buf[n] = s2[n]; n++; } buf[n] = '\0';
+}
+static void ui_stereo_adj(int8_t dir)
+{
+    uint8_t v = g_radio.stereo_idx & 3U;
+    v = (dir > 0) ? (uint8_t)((v + 1U) & 3U) : (uint8_t)((v + 3U) & 3U);
+    g_radio.stereo_idx = v;
+    (void)tef6686_set_stereo_thr(v);
+    state_mark_global(ui_now_ms);
+}
+static void ui_fmsi_get(char *buf) { ui_bool_get(buf, g_radio.fmsi); }
+static void ui_fmsi_adj(int8_t dir) { (void)dir; g_radio.fmsi = !g_radio.fmsi; (void)tef6686_set_fmsi(g_radio.fmsi); (void)tef6686_set_stereo_thr(g_radio.stereo_idx); state_mark_global(ui_now_ms); }
 static void ui_bl_get(char *buf)
 {
     static const char *const names[4] = { "Off", "30s", "60s", "120s" };
@@ -2201,6 +1466,8 @@ static const UiMenuItem UI_MENU[] = {
     { "NB FM", ui_nb_get, ui_nb_adj },
     { "NB AM", ui_nbam_get, ui_nbam_adj },
     { "AM CoCh", ui_amcoch_get, ui_amcoch_adj },
+    { "Stereo thr", ui_stereo_get, ui_stereo_adj },
+    { "FMSI", ui_fmsi_get, ui_fmsi_adj },
     { "Squelch", ui_squelch_get, ui_squelch_adj },
     { "Scan thr", ui_scan_thr_get, ui_scan_thr_adj },
     { "FM AGC", ui_fmagc_get, ui_fmagc_adj },
@@ -2765,21 +2032,7 @@ static void cmd_ui(void)
     uart_puts("UI exit\r\n");
 }
 
-static void cmd_ee(void)
-{
-    uint32_t magic = eeprom_read32(0U);
-    uint32_t glob = eeprom_read32(4U);
-    uart_puts("EE magic=");
-    uart_hex8((uint8_t)(magic >> 24)); uart_hex8((uint8_t)(magic >> 16));
-    uart_hex8((uint8_t)(magic >> 8)); uart_hex8((uint8_t)magic);
-    uart_puts(" glob=");
-    uart_hex8((uint8_t)(glob >> 24)); uart_hex8((uint8_t)(glob >> 16));
-    uart_hex8((uint8_t)(glob >> 8)); uart_hex8((uint8_t)glob);
-    uart_puts(" ram_band="); uart_u8(g_radio.band);
-    uart_puts(" ram_f="); uart_u32(g_radio.freq);
-    uart_puts(" ram_v="); uart_u8(g_radio.volume);
-    uart_puts("\r\n");
-}
+
 
 /* ---------------- ADC scan ---------------- */
 static void adc_pin_analog(GPIO_TypeDef *port, uint8_t pin)
@@ -2817,30 +2070,7 @@ static uint16_t adc_read_ch(uint8_t ch)
     while ((ADC1->ISR & ADC_ISR_EOSEQ) == 0U && --t > 0U) {}
     return v;
 }
-static void cmd_adc(void)
-{
-    adc_init_hw();
-    uint16_t vref = adc_read_ch(17U);
-    uart_puts("ADC vref_raw="); uart_u16(vref);
-    uart_puts(" vdda_mv="); uart_u16(vref ? (uint16_t)((1200UL * 4095UL) / vref) : 0U);
-    uart_puts("\r\n");
-    static const struct { GPIO_TypeDef *port; uint8_t pin; uint8_t ch; const char *name; } chans[] = {
-        { GPIOA, 0U, 0U, "PA0" },
-        { GPIOA, 4U, 4U, "PA4" },
-        { GPIOA, 6U, 6U, "PA6" },
-        { GPIOB, 0U, 8U, "PB0" },
-        { GPIOB, 1U, 9U, "PB1" },
-    };
-    for (uint8_t i = 0U; i < 5U; i++) {
-        adc_pin_analog(chans[i].port, chans[i].pin);
-        uint16_t raw = adc_read_ch(chans[i].ch);
-        uint16_t mv = vref ? (uint16_t)(((uint32_t)raw * 1200UL) / vref) : 0U;
-        uart_puts(chans[i].name);
-        uart_puts(" raw="); uart_u16(raw);
-        uart_puts(" mv="); uart_u16(mv);
-        uart_puts("\r\n");
-    }
-}
+
 
 #if ENABLE_MPX_SPECTRUM
 static void cmd_mpx(void)
@@ -2869,7 +2099,7 @@ static void cmd_mpx(void)
 /* ---------------- Shell ---------------- */
 static void cmd_help(void)
 {
-    uart_puts("commands: help, pins, spi, i2c, disp [0..9], demo, contrast <0..15>, spimode <0|3>, set <pin> <0|1|z>, tefstate, tefinit, teftune <khz>, tefvol <0..100>, tefstat, tefid, tefrds, tefref <hz>, mon [sec], ui, ee, adc, boot\r\n");
+    uart_puts("commands: help, ui, tefstate, tefinit, teftune <khz>, tefvol <0..100>, tefstat, tefid, tefrds, tefref <hz>, boot\r\n");
 }
 
 int main(void)
@@ -2883,31 +2113,6 @@ int main(void)
         uart_puts("> ");
         uart_gets(line, sizeof(line));
         if (str_eq(line, "help")) cmd_help();
-        else if (str_eq(line, "pins")) cmd_pins();
-        else if (str_eq(line, "spi")) cmd_spi();
-        else if (str_eq(line, "i2c")) cmd_i2c();
-        else if (str_eq(line, "disp")) cmd_disp(0U);
-        else if (str_eq(line, "disp 1")) cmd_disp(1U);
-        else if (str_eq(line, "disp 2")) cmd_disp(2U);
-        else if (str_eq(line, "disp 3")) cmd_disp(3U);
-        else if (str_eq(line, "disp 4")) cmd_disp(4U);
-        else if (str_eq(line, "disp 5")) cmd_disp(5U);
-        else if (str_eq(line, "disp 6")) cmd_disp(6U);
-        else if (str_eq(line, "disp 7")) cmd_disp(7U);
-        else if (str_eq(line, "disp 8")) cmd_disp(8U);
-        else if (str_eq(line, "disp 9")) cmd_disp(9U);
-        else if (str_eq(line, "disp24")) cmd_disp24();
-        else if (str_eq(line, "dispmin")) cmd_dispmin();
-        else if (str_eq(line, "lcdtest")) cmd_lcdtest();
-        else if (str_eq(line, "lcdclear")) cmd_lcdclear();
-        else if (str_eq(line, "lcdtune")) cmd_lcdtune();
-        else if (str_eq(line, "demo")) cmd_demo();
-        else if (str_eq(line, "lcdblack")) cmd_lcdblack();
-        else if (str_eq(line, "lcdwhite")) cmd_lcdwhite();
-        else if (str_eq(line, "oldblack")) cmd_oldblack();
-        else if (str_eq(line, "oldzero")) cmd_oldzero();
-        else if (str_eq(line, "dcscan")) cmd_dcscan();
-        else if (str_eq(line, "dcpa2")) cmd_dcpa2();
         else if (str_eq(line, "tefstate") || str_eq(line, "tef")) cmd_tefstate();
         else if (str_eq(line, "tefinit")) cmd_tefinit();
         else if (str_eq(line, "tefstat")) cmd_tefstat();
@@ -2916,14 +2121,7 @@ int main(void)
         else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='r' && line[4]=='e' && line[5]=='f' && line[6]==' ') cmd_tefref(&line[7]);
         else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='v' && line[4]=='o' && line[5]=='l' && line[6]==' ') cmd_tefvol(&line[7]);
         else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='t' && line[4]=='u' && line[5]=='n' && line[6]=='e' && line[7]==' ') cmd_teftune(&line[8]);
-        else if (line[0]=='c' && line[1]=='o' && line[2]=='n' && line[3]=='t' && line[4]=='r' && line[5]=='a' && line[6]=='s' && line[7]=='t' && line[8]==' ') cmd_contrast(&line[9]);
-        else if (line[0]=='s' && line[1]=='e' && line[2]=='t' && line[3]==' ') cmd_set(&line[5]);
-        else if (str_eq(line, "spimode 3")) { disp_spi_mode3 = 1U; uart_puts("SPI mode 3\r\n"); }
-        else if (str_eq(line, "spimode 0")) { disp_spi_mode3 = 0U; uart_puts("SPI mode 0\r\n"); }
-        else if (line[0]=='m' && line[1]=='o' && line[2]=='n' && (line[3]=='\0' || line[3]==' ')) cmd_mon(line[3]==' ' ? &line[4] : "");
         else if (str_eq(line, "ui")) cmd_ui();
-        else if (str_eq(line, "ee")) cmd_ee();
-        else if (str_eq(line, "adc")) cmd_adc();
 #if ENABLE_MPX_SPECTRUM
         else if (str_eq(line, "mpx")) cmd_mpx();
 #endif
