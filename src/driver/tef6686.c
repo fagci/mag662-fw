@@ -660,6 +660,31 @@ bool tef6686_read_tone(int16_t *re, int16_t *im)
     return true;
 }
 
+bool tef6686_sam_follow(void)
+{
+    if (!s_sam) return false;
+    int16_t r1 = 0, i1 = 0, r2 = 0, i2 = 0;
+    if (!tef6686_read_tone(&r1, &i1)) return false;
+    tef_delay_ms(1U);
+    if (!tef6686_read_tone(&r2, &i2)) return false;
+    if ((int32_t)r2 * r2 + (int32_t)i2 * i2 < 250000L) return false;
+    uint16_t sh = 0U;
+    if (!tef_read_memory(0x07F9U, &sh)) return false;
+    int32_t dot = (int32_t)r2 * r1 + (int32_t)i2 * i1;
+    int32_t cross = (int32_t)i2 * r1 - (int32_t)r2 * i1;
+    int32_t ratio = dot ? (cross * 1000L) / dot : 0;
+    if (ratio > 2000) ratio = 2000;
+    if (ratio < -2000) ratio = -2000;
+    int32_t hz = (ratio * 106L) / 1000L;
+    int32_t trim;
+    if (hz > 15 || hz < -15) trim = -(hz * 113L) / 100L;
+    else trim = -(ratio * 25L) / 1000L;
+    if (trim < -400) trim = -400;
+    if (trim > 400) trim = 400;
+    if (trim) (void)tef6686_write_memory(0x07F9U, (uint16_t)((int32_t)sh + trim));
+    return true;
+}
+
 bool tef6686_get_status(uint16_t *status)
 {
     return tef6686_get_cmd(TEF_MOD_FM, 133U, status, 1U);

@@ -727,6 +727,26 @@ static void ui_found_add(uint32_t f)
         if (ui_found_freq[i] == f) return;
     if (ui_found_count < UI_FOUND_MAX) ui_found_freq[ui_found_count++] = f;
 }
+#define FOUND_EE_OFF 0x180U
+static void ui_found_save(void)
+{
+    eeprom_write32(FOUND_EE_OFF, ui_found_scope);
+    eeprom_write32(FOUND_EE_OFF + 4U, (uint32_t)ui_found_count);
+    for (uint8_t i = 0U; i < ui_found_count; i++)
+        eeprom_write32(FOUND_EE_OFF + 8U + (uint32_t)i * 4U, ui_found_freq[i]);
+}
+static void ui_found_load(void)
+{
+    uint32_t sc = eeprom_read32(FOUND_EE_OFF);
+    if (sc != ui_scan_scope_now()) return;
+    uint32_t cnt = eeprom_read32(FOUND_EE_OFF + 4U);
+    if (cnt > UI_FOUND_MAX) return;
+    ui_found_scope = sc;
+    ui_found_count = (uint8_t)cnt;
+    ui_found_cur = 0U;
+    for (uint8_t i = 0U; i < ui_found_count; i++)
+        ui_found_freq[i] = eeprom_read32(FOUND_EE_OFF + 8U + (uint32_t)i * 4U);
+}
 
 static void ui_draw_scale(void)
 {
@@ -1540,6 +1560,7 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
         ui_draw(*level, batt_mv);
     }
     ui_scanning = false;
+    ui_found_save();
     if (!abort && found) f = last_found;
     if (found || abort) {
         g_radio.freq = f;
@@ -2546,6 +2567,7 @@ static void cmd_ui(void)
     adc_init_hw();
     adc_pin_analog(GPIOA, 0U);
     state_init();
+    ui_found_load();
     ST7565_SetContrast(g_radio.contrast);
     ST7565_SetBacklightLevel(g_radio.brightness);
     tef6686_bus_init();
@@ -2567,7 +2589,7 @@ static void cmd_ui(void)
         buttons[i].long_done = false;
     }
     int8_t acc1 = 0, acc2 = 0;
-    uint32_t t_ms = 0U, lvl_ms = 0U, rds_ms = 0U, rt_ms = 0U;
+    uint32_t t_ms = 0U, lvl_ms = 0U, rds_ms = 0U, rt_ms = 0U, sam_ms = 0U;
     while ((USART1->ISR & USART_ISR_RXNE) != 0U) (void)USART1->RDR;
     systick_init_ms();
     ui_draw(level, batt_mv);
@@ -2896,6 +2918,12 @@ static void cmd_ui(void)
             }
         } else {
             ui_txt_have_prev = false;
+        }
+        if (t_ms - sam_ms >= 100U) {
+            sam_ms = t_ms;
+            bool sam_active = g_radio.free_mode ? (ui_free_mod() == FREE_MOD_SAM)
+                                                : (band_at(g_radio.band)->mode == BAND_MODE_AM && g_radio.sam);
+            if (sam_active) (void)tef6686_sam_follow();
         }
         if (t_ms - rds_ms >= 100U) {
             rds_ms = t_ms;
