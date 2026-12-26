@@ -1332,18 +1332,18 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     ST7565_FillScreen(0x00U);
     if (!g_radio.free_input) ui_draw_smeter(level);
     if (g_radio.free_input) {
-        PrintSmall(2, 6, "INPUT %s", FREE_MOD_NAMES[ui_free_mod()]);
+        PrintSmall(0, 6, "INPUT %s", FREE_MOD_NAMES[ui_free_mod()]);
     } else if (g_radio.free_mode) {
-        PrintSmall(2, 6, "FREE %s", FREE_MOD_NAMES[ui_free_mod()]);
-    } else if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(2, 6, "%s", b->name);
-    else if (b->mode == BAND_MODE_NFM) PrintSmall(2, 6, "%s NFM", b->name);
-    else if (b->mode == BAND_MODE_AM) PrintSmall(2, 6, "%s %s", b->name, g_radio.sam ? "SAM" : "AM");
+        PrintSmall(0, 6, "FREE %s", FREE_MOD_NAMES[ui_free_mod()]);
+    } else if (b->mode == BAND_MODE_FM || b->mode == BAND_MODE_AIR) PrintSmall(0, 6, "%s", b->name);
+    else if (b->mode == BAND_MODE_NFM) PrintSmall(0, 6, "%s NFM", b->name);
+    else if (b->mode == BAND_MODE_AM) PrintSmall(0, 6, "%s %s", b->name, g_radio.sam ? "SAM" : "AM");
     else {
         const char *mn = band_mode_name(b->mode);
         if (g_radio.ssb_alt == 1U) mn = "CW";
         else if (g_radio.ssb_alt == 2U) mn = "RTTY";
         else if (g_radio.ssb_alt == 3U) mn = "PSK";
-        PrintSmall(2, 6, "%s %s", b->name, mn);
+        PrintSmall(0, 6, "%s %s", b->name, mn);
     }
     if (ui_msg_until != 0U && ui_now_ms < ui_msg_until) PrintSmallEx(64, 6, POS_C, C_FILL, "%s", ui_msg);
     else if (ui_scanning) PrintSmallEx(64, 6, POS_C, C_FILL, "SCAN");
