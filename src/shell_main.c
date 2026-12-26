@@ -708,6 +708,24 @@ static void ui_fmt_edge10(uint32_t freq10, uint32_t step10, char *out)
     out[n] = '\0';
 }
 
+#define UI_FOUND_MAX 32U
+static uint32_t ui_found_freq[UI_FOUND_MAX];
+static uint8_t ui_found_count;
+static uint8_t ui_found_cur;
+static uint32_t ui_found_scope = 0xFFFFFFFFU;
+
+static uint32_t ui_scan_scope_now(void)
+{
+    return g_radio.free_mode ? (0x100U + ui_free_mod()) : (uint32_t)g_radio.band;
+}
+
+static void ui_found_add(uint32_t f)
+{
+    for (uint8_t i = 0U; i < ui_found_count; i++)
+        if (ui_found_freq[i] == f) return;
+    if (ui_found_count < UI_FOUND_MAX) ui_found_freq[ui_found_count++] = f;
+}
+
 static void ui_draw_scale(void)
 {
     uint32_t start10, end10;
@@ -750,6 +768,12 @@ static void ui_draw_scale(void)
     ui_fmt_edge10(end10, step, er);
     PrintSmall(1, 43, "%s", el);
     PrintSmallEx(127, 43, POS_R, C_FILL, "%s", er);
+    for (uint8_t i = 0U; i < ui_found_count; i++) {
+        uint32_t ff = ui_found_freq[i];
+        if (ff < start10 || ff > end10) continue;
+        uint8_t fx = (uint8_t)(((uint64_t)(ff - start10) * 127U) / span);
+        FillRect((int16_t)fx, (int16_t)(axis - 1), 1, 1, C_FILL);
+    }
 }
 
 static const uint32_t UI_DIGIT_PLACE[8] = {
@@ -1449,6 +1473,9 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
     else if (smode == BAND_MODE_AIR || smode == BAND_MODE_NFM) settle = 40U;
     else if (smode == BAND_MODE_LSB || smode == BAND_MODE_USB) settle = 30U;
     ui_scanning = true;
+    ui_found_scope = ui_scan_scope_now();
+    ui_found_count = 0U;
+    ui_found_cur = 0U;
     bool armed = false;
     bool abort = false;
     bool found = false;
@@ -1482,6 +1509,7 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
             if (ui_scan_is_station(q, (uint8_t)smode)) {
                 found = true;
                 last_found = f;
+                ui_found_add(f);
                 ui_draw(*level, batt_mv);
                 for (uint32_t w = 0U; w < 3000U; w++) {
                     wait_ms_1();
@@ -2226,10 +2254,46 @@ static void ui_tstep_adj(int8_t dir)
     state_mark_global(ui_now_ms);
 }
 
+static void ui_found_get(char *buf)
+{
+    if (ui_found_count == 0U) { buf[0] = '-'; buf[1] = '\0'; return; }
+    char t1[8], t2[8];
+    ui_u32_str((uint32_t)ui_found_cur + 1U, t1);
+    ui_u32_str((uint32_t)ui_found_count, t2);
+    uint8_t n = 0U;
+    for (uint8_t i = 0U; t1[i]; i++) buf[n++] = t1[i];
+    buf[n++] = '/';
+    for (uint8_t i = 0U; t2[i]; i++) buf[n++] = t2[i];
+    buf[n] = '\0';
+}
+
+static void ui_found_adj(int8_t dir)
+{
+    if (ui_found_scope != ui_scan_scope_now()) {
+        ui_found_scope = ui_scan_scope_now();
+        ui_found_count = 0U;
+        ui_found_cur = 0U;
+    }
+    if (ui_found_count == 0U) return;
+    if (dir > 0) ui_found_cur = (uint8_t)((ui_found_cur + 1U) % ui_found_count);
+    else ui_found_cur = (ui_found_cur == 0U) ? (uint8_t)(ui_found_count - 1U) : (uint8_t)(ui_found_cur - 1U);
+    uint32_t f = ui_found_freq[ui_found_cur];
+    g_radio.freq = f;
+    if (g_radio.free_mode) {
+        g_radio.free_freq = f;
+        state_mark_global(ui_now_ms);
+    } else {
+        g_radio.band_freq[g_radio.band] = f;
+        state_mark_band(g_radio.band, ui_now_ms);
+    }
+    (void)ui_apply_all();
+}
+
 static const UiMenuItem UI_TUNE_MENU[] = {
-    { "Mode", ui_tmode_get, ui_tmode_adj },
-    { "Mod",  ui_tmod_get,  ui_tmod_adj  },
-    { "Step", ui_tstep_get, ui_tstep_adj },
+    { "Mode",  ui_tmode_get, ui_tmode_adj },
+    { "Mod",   ui_tmod_get,  ui_tmod_adj  },
+    { "Step",  ui_tstep_get, ui_tstep_adj },
+    { "Found", ui_found_get, ui_found_adj },
 };
 #define UI_TUNE_MENU_COUNT ((uint8_t)(sizeof(UI_TUNE_MENU) / sizeof(UI_TUNE_MENU[0])))
 static uint8_t ui_tune_menu_idx;
@@ -2704,6 +2768,13 @@ static void cmd_ui(void)
                 ui_rds_rt_off = (uint8_t)((ui_rds_rt_off + 1U) % total);
                 ui_draw_rt_partial();
             }
+        }
+        uint32_t fscope = ui_scan_scope_now();
+        if (fscope != ui_found_scope) {
+            if (ui_found_count != 0U) changed = true;
+            ui_found_scope = fscope;
+            ui_found_count = 0U;
+            ui_found_cur = 0U;
         }
         state_poll(t_ms);
         if (changed && ui_backlight_on) ui_draw(level, batt_mv);
