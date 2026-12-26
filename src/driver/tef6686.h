@@ -44,6 +44,7 @@ bool tef6686_set_fm_own_filter(uint16_t width_khz);
 bool tef6686_set_am_filter(uint16_t width_01khz);
 bool tef6686_get_quality(uint16_t q[7]);
 bool tef6686_get_quality_am(uint16_t q[7]);
+bool tef6686_get_rds(uint16_t r[6]);
 #if ENABLE_MPX_SPECTRUM
 bool tef6686_read_memory(uint16_t addr, uint16_t *val);
 bool tef6686_mpx_start(void);

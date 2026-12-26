@@ -24,11 +24,14 @@ static void systick_init_ms(void)
 {
     SysTick->LOAD = 15999U;
     SysTick->VAL = 0U;
-    SysTick->CTRL = 5U;
+    SysTick->CTRL = 7U;
 }
+void SysTick_Handler(void) {}
 static void wait_ms_1(void)
 {
-    while ((SysTick->CTRL & (1UL << 16)) == 0U) {}
+    while ((SysTick->CTRL & (1UL << 16)) == 0U) {
+        __WFI();
+    }
 }
 
 /* ---------------- UART1 PA9/PA10, 115200 8E1 ---------------- */
@@ -170,12 +173,12 @@ static void cmd_tefid(void)
 }
 static void cmd_tefrds(void)
 {
-    uint16_t r[8] = {0};
+    uint16_t r[6] = {0};
     tef6686_bus_init();
-    bool ok = tef6686_get_cmd(0x20U, 131U, r, 8U);
+    bool ok = tef6686_get_rds(r);
     uart_puts("TEF rds ok="); uart_u8(ok ? 1U : 0U);
-    for (uint8_t i = 0U; i < 8U; i++) {
-        uart_putc(' '); uart_hex8((uint8_t)(r[i] >> 8)); uart_hex8((uint8_t)r[i]);
+    for (uint8_t i = 0U; i < 6U; i++) {
+        uart_putc(' '); uart_hex8((uint8_t)(r[i] >> 8)); uart_hex8((uint8_t)(r[i]));
     }
     uart_puts("\r\n");
 }
@@ -309,20 +312,6 @@ static BandMode ui_scan_mode(void)
     }
     return band_at(g_radio.band)->mode;
 }
-static uint8_t ui_disp_style(void)
-{
-    if (g_radio.free_input) return 0U;
-    if (g_radio.free_mode) {
-        uint8_t m = ui_free_mod();
-        if (m == FREE_MOD_FM) return 1U;
-        if (m == FREE_MOD_AIR || m == FREE_MOD_NFM) return 2U;
-        return 0U;
-    }
-    uint8_t m = band_at(g_radio.band)->mode;
-    if (m == BAND_MODE_FM) return 1U;
-    if (m == BAND_MODE_AIR || m == BAND_MODE_NFM) return 2U;
-    return 0U;
-}
 
 typedef struct { uint8_t mode; uint16_t bw; const char *label; uint8_t own; } UiFmBw;
 static const UiFmBw FM_BW[] = {
@@ -367,12 +356,6 @@ static void ui_apply_bandwidth(void)
         uint8_t i = (g_radio.bw_idx < AM_BW_COUNT) ? g_radio.bw_idx : 0U;
         (void)tef6686_set_am_filter(AM_BW[i].bw);
     }
-}
-static const char *ui_bw_label(void)
-{
-    if (ui_fm_mode())
-        return FM_BW[(g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U].label;
-    return AM_BW[(g_radio.bw_idx < AM_BW_COUNT) ? g_radio.bw_idx : 0U].label;
 }
 
 static bool ui_apply_tune(void)
@@ -509,45 +492,42 @@ static void ui_step_label(char *out)
         ui_append(out, 'z');
     }
 }
-static void ui_fmt_freq(uint32_t freq10, uint8_t style, char *out)
+static void ui_fmt_freq_big(uint32_t freq10, char *out)
 {
-    if (style == 1U) { /* FM: MHz 3 decimals */
-        uint32_t mhz = freq10 / 100000U;
-        uint32_t frac = (freq10 % 100000U) / 100U;
-        uint8_t n = 0U;
-        char tmp[8];
+    uint32_t hz = freq10 * 10U;
+    uint32_t mhz = hz / 1000000U;
+    uint32_t khz = (hz / 1000U) % 1000U;
+    uint8_t n = 0U;
+    char tmp[12];
+    if (mhz > 0U) {
         ui_u32_str(mhz, tmp);
-        uint8_t tn = 0U; while (tmp[tn]) { out[n++] = tmp[tn++]; }
+        uint8_t t = 0U; while (tmp[t]) out[n++] = tmp[t++];
         out[n++] = '.';
-        out[n++] = (char)('0' + (frac / 100U) % 10U);
-        out[n++] = (char)('0' + (frac / 10U) % 10U);
-        out[n++] = (char)('0' + frac % 10U);
-        out[n] = '\0';
-    } else if (style == 2U) { /* AIR/NFM: MHz 4 decimals */
-        uint32_t mhz = freq10 / 100000U;
-        uint32_t frac = (freq10 % 100000U) / 10U;
-        uint8_t n = 0U;
-        char tmp[8];
-        ui_u32_str(mhz, tmp);
-        uint8_t tn = 0U; while (tmp[tn]) { out[n++] = tmp[tn++]; }
-        out[n++] = '.';
-        out[n++] = (char)('0' + (frac / 1000U) % 10U);
-        out[n++] = (char)('0' + (frac / 100U) % 10U);
-        out[n++] = (char)('0' + (frac / 10U) % 10U);
-        out[n++] = (char)('0' + frac % 10U);
-        out[n] = '\0';
-    } else { /* kHz 2 decimals */
-        uint32_t khz = freq10 / 100U;
-        uint32_t frac = freq10 % 100U;
-        uint8_t n = 0U;
-        char tmp[10];
+        out[n++] = (char)('0' + (khz / 100U) % 10U);
+        out[n++] = (char)('0' + (khz / 10U) % 10U);
+        out[n++] = (char)('0' + khz % 10U);
+    } else if (khz > 0U) {
         ui_u32_str(khz, tmp);
-        uint8_t tn = 0U; while (tmp[tn]) { out[n++] = tmp[tn++]; }
-        out[n++] = '.';
-        out[n++] = (char)('0' + (frac / 10U) % 10U);
-        out[n++] = (char)('0' + frac % 10U);
-        out[n] = '\0';
+        uint8_t t = 0U; while (tmp[t]) out[n++] = tmp[t++];
+    } else {
+        out[n++] = '0';
     }
+    out[n] = '\0';
+}
+static void ui_fmt_freq_small(uint32_t freq10, char *out)
+{
+    uint32_t rem = (freq10 * 10U) % 1000U;
+    out[0] = '.';
+    out[1] = (char)('0' + (rem / 100U) % 10U);
+    out[2] = (char)('0' + (rem / 10U) % 10U);
+    out[3] = (char)('0' + rem % 10U);
+    out[4] = '\0';
+}
+static uint8_t ui_big_width(const char *s)
+{
+    uint16_t w = 0U;
+    for (; *s; s++) w = (uint16_t)(w + ((*s == '.') ? 4U : 11U));
+    return (uint8_t)(w > 0U ? w - 1U : 0U);
 }
 static bool ui_scanning;
 static char ui_msg[12];
@@ -594,36 +574,49 @@ static uint16_t ui_batt_mv(void)
     return (uint16_t)((((uint32_t)raw * vdda_mv) / 4095UL) * 2UL);
 }
 
+static int16_t ui_snr_db;
+static bool ui_stereo;
+
 static void ui_draw_smeter(int16_t level)
 {
-    FillRect(0, 25, 54, 7, C_CLEAR);
-    if (level <= -200) return;
-    int32_t lv = level;
-    if (lv < 0) lv = 0;
-    if (lv > 600) lv = 600;
-    int w = (int)((lv * 46) / 600);
-    DrawHLine(2, 31, 46, C_FILL);
-    if (w > 0) FillRect(2, 26, w, 5, C_FILL);
-    for (uint8_t i = 1U; i <= 12U; i++) {
-        uint8_t x = (uint8_t)(2 + (i * 46) / 12);
-        uint8_t h = (i == 9U) ? 4U : 2U;
-        FillRect(x, (int16_t)(31 - h), 1, h, C_INVERT);
+    /* compact bar left of frequency, baseline y=22 */
+    const int16_t base = 22;
+    const int16_t wmax = 28;
+    DrawHLine(0, base, wmax, C_FILL);
+    if (level > -200) {
+        int32_t lv = level;
+        if (lv < 0) lv = 0;
+        if (lv > 600) lv = 600;
+        int16_t w = (int16_t)((lv * wmax) / 600);
+        if (w > 0) FillRect(0, (int16_t)(base - 3), w, 3, C_FILL);
     }
+    if (level <= -200) {
+        PrintSmallEx(0, 17, POS_L, C_FILL, "S--");
+    } else if (level >= 340) {
+        int db = ((int)level - 340 + 5) / 10;
+        if (db <= 0) PrintSmallEx(0, 17, POS_L, C_FILL, "S9");
+        else PrintSmallEx(0, 17, POS_L, C_FILL, "S9+%d", db);
+    } else {
+        int su = 9 - ((340 - (int)level + 30) / 60);
+        if (su < 0) su = 0;
+        PrintSmallEx(0, 17, POS_L, C_FILL, "S%d", su);
+    }
+    PrintSmallEx(28, 17, POS_R, C_FILL, "%d", (int)ui_snr_db);
 }
 
 static void ui_draw_battery(uint16_t mv)
 {
     if (mv > 0U && mv < 3400U && (((ui_now_ms / 500U) & 1U) != 0U)) return;
-    /* outline 11x5 at x=96..106, y=2..6, nub at x=107..108 */
-    DrawRect(96, 2, 11, 5, C_FILL);
-    FillRect(107, 3, 2, 3, C_FILL);
+    /* outline 11x5 right-aligned at x=116..126, 1px nub at x=127, y=2..6 */
+    DrawRect(116, 2, 11, 5, C_FILL);
+    FillRect(127, 3, 1, 3, C_FILL);
     uint32_t pct = 0U;
     if (mv >= 3000U) {
         pct = (uint32_t)(mv - 3000U) * 100UL / 1200UL;
         if (pct > 100U) pct = 100U;
     }
     uint8_t fill = (uint8_t)((pct * 9UL) / 100UL);
-    if (fill > 0U) FillRect(97, 3, (int16_t)fill, 3, C_FILL);
+    if (fill > 0U) FillRect(117, 3, (int16_t)fill, 3, C_FILL);
 }
 static void ui_draw_batt_region(uint16_t batt_mv)
 {
@@ -639,27 +632,31 @@ static void ui_draw_batt_region(uint16_t batt_mv)
         out[oi++] = (char)('0' + tenths % 10U);
         out[oi++] = 'V';
         out[oi] = '\0';
-        PrintSmallEx(94, 6, POS_R, C_FILL, "%s", out);
+        PrintSmallEx(114, 6, POS_R, C_FILL, "%s", out);
     }
 }
 
 static void ui_draw_level_partial(int16_t level)
 {
-    ui_draw_smeter(level);
-    FillRect(96, 25, 32, 8, C_CLEAR);
-    if (level > -200) PrintSmallEx(126, 31, POS_R, C_FILL, "L %d", (int)(level / 10));
-    ST7565_Blit();
+    if (!ui_backlight_on) return;
+    if (!g_radio.free_input) {
+        FillRect(0, 13, 29, 10, C_CLEAR);
+        ui_draw_smeter(level);
+        ST7565_Blit();
+    }
 }
 
 static void ui_draw_batt_partial(uint16_t batt_mv)
 {
-    FillRect(70, 0, 40, 10, C_CLEAR);
+    if (!ui_backlight_on) return;
+    FillRect(88, 0, 40, 9, C_CLEAR);
     ui_draw_batt_region(batt_mv);
     ST7565_Blit();
 }
 
 static void ui_draw_input_cursor_partial(void)
 {
+    if (!ui_backlight_on) return;
     FillRect(0, 24, 128, 1, C_CLEAR);
     if (((ui_now_ms / 400U) & 1U) == 0U) {
         uint8_t idx = g_radio.digit_idx & 7U;
@@ -681,16 +678,39 @@ static uint32_t ui_nice_tick(uint32_t span)
     return p;
 }
 
-static void ui_fmt_edge10(uint32_t freq10, uint8_t style, char *out)
+static const uint32_t UI_POW10[6] = { 1U, 10U, 100U, 1000U, 10000U, 100000U };
+
+static uint8_t ui_step_decimals(uint32_t step)
 {
-    if (style == 0U) ui_u32_str(freq10 / 100U, out);
-    else ui_fmt_freq(freq10, style, out);
+    uint8_t tz = 0U;
+    if (step == 0U) return 3U;
+    while ((step % 10U) == 0U) { step /= 10U; tz++; }
+    uint8_t dp = (tz >= 5U) ? 0U : (uint8_t)(5U - tz);
+    if (dp == 4U) dp = 5U;
+    return dp;
+}
+
+static void ui_fmt_edge10(uint32_t freq10, uint32_t step10, char *out)
+{
+    uint8_t dp = ui_step_decimals(step10);
+    uint8_t n = 0U;
+    char tmp[12];
+    ui_u32_str(freq10 / 100000U, tmp);
+    for (uint8_t t = 0U; tmp[t] != '\0'; t++) out[n++] = tmp[t];
+    if (dp > 0U) {
+        out[n++] = '.';
+        uint32_t frac = (freq10 % 100000U) / UI_POW10[5U - dp];
+        for (int8_t d = (int8_t)dp - 1; d >= 0; d--) {
+            uint32_t div = UI_POW10[d];
+            out[n++] = (char)('0' + (frac / div) % 10U);
+        }
+    }
+    out[n] = '\0';
 }
 
 static void ui_draw_scale(void)
 {
     uint32_t start10, end10;
-    uint8_t style = ui_disp_style();
     if (g_radio.free_mode) {
         ui_free_bounds(ui_free_mod(), &start10, &end10);
     } else {
@@ -700,7 +720,8 @@ static void ui_draw_scale(void)
     }
     uint32_t span = end10 - start10;
     if (span == 0U) return;
-    const int16_t axis = 40;
+    uint32_t step = ui_step10();
+    const int16_t axis = 46;
     DrawHLine(0, axis, 128, C_FILL);
     uint32_t tick = ui_nice_tick(span);
     if (tick >= 2U) {
@@ -709,31 +730,258 @@ static void ui_draw_scale(void)
         for (; f <= end10; f += minor) {
             if ((f % tick) == 0U) continue;
             uint8_t x = (uint8_t)(((uint64_t)(f - start10) * 127U) / span);
-            DrawVLine(x, axis - 1, 2, C_FILL);
+            DrawVLine(x, axis, 2, C_FILL);
         }
     }
     uint32_t f = ((start10 + tick - 1U) / tick) * tick;
     for (; f <= end10; f += tick) {
         uint8_t x = (uint8_t)(((uint64_t)(f - start10) * 127U) / span);
-        DrawVLine(x, axis - 4, 5, C_FILL);
+        DrawVLine(x, axis, 5, C_FILL);
     }
     uint32_t fr = g_radio.freq;
     if (fr < start10) fr = start10;
     if (fr > end10) fr = end10;
     uint8_t ax = (uint8_t)(((uint64_t)(fr - start10) * 127U) / span);
-    FillRect((int16_t)ax - 2, axis - 5, 5, 1, C_FILL);
-    FillRect((int16_t)ax - 1, axis - 4, 3, 1, C_FILL);
-    DrawVLine((int16_t)ax, axis - 3, 3, C_FILL);
+    FillRect((int16_t)ax - 2, axis + 5, 5, 1, C_FILL);
+    FillRect((int16_t)ax - 1, axis + 4, 3, 1, C_FILL);
+    DrawVLine((int16_t)ax, axis + 1, 3, C_FILL);
     char el[14], er[14];
-    ui_fmt_edge10(start10, style, el);
-    ui_fmt_edge10(end10, style, er);
-    PrintSmall(1, 48, "%s", el);
-    PrintSmallEx(127, 48, POS_R, C_FILL, "%s", er);
+    ui_fmt_edge10(start10, step, el);
+    ui_fmt_edge10(end10, step, er);
+    PrintSmall(1, 43, "%s", el);
+    PrintSmallEx(127, 43, POS_R, C_FILL, "%s", er);
 }
 
 static const uint32_t UI_DIGIT_PLACE[8] = {
     10000000U, 1000000U, 100000U, 10000U, 1000U, 100U, 10U, 1U
 };
+
+static uint16_t ui_auto_bw_khz;
+
+static void ui_bw_text(char *out)
+{
+    const char *lbl;
+    if (ui_fm_mode()) {
+        uint8_t i = (g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U;
+        if (FM_BW[i].mode == 1U) {
+            uint8_t n = 0U;
+            out[n++] = 'A';
+            if (ui_auto_bw_khz > 0U) {
+                char tmp[8];
+                ui_u32_str(ui_auto_bw_khz, tmp);
+                for (uint8_t t = 0U; tmp[t] != '\0'; t++) out[n++] = tmp[t];
+            }
+            out[n] = '\0';
+            return;
+        }
+        lbl = FM_BW[i].label;
+    } else {
+        uint8_t i = (g_radio.bw_idx < AM_BW_COUNT) ? g_radio.bw_idx : 0U;
+        lbl = AM_BW[i].label;
+    }
+    uint8_t n = 0U;
+    while (lbl[n] != '\0') { out[n] = lbl[n]; n++; }
+    out[n] = '\0';
+}
+
+static char ui_rds_ps[9] = "        ";
+static bool ui_rds_have;
+static uint16_t ui_rds_pi;
+static uint8_t ui_rds_pty;
+static bool ui_rds_pi_valid;
+static bool ui_rds_pty_valid;
+static char ui_rds_rt_raw[65];
+static char ui_rds_rt_text[65];
+static uint8_t ui_rds_rt_len;
+static bool ui_rds_rt_have;
+static uint8_t ui_rds_rt_off;
+static uint8_t ui_rds_rt_ab;
+static uint8_t ui_rds_rt_ver;
+static bool ui_rds_rt_started;
+static uint32_t ui_rds_freq = 0xFFFFFFFFU;
+static uint16_t ui_rds_prev[4];
+
+static char ui_rds_char(uint8_t c)
+{
+    return (c >= 0x20U && c <= 0x7EU) ? (char)c : ' ';
+}
+
+static void ui_rds_rt_rebuild(void)
+{
+    uint8_t n = 0U;
+    for (uint8_t i = 0U; i < 64U; i++) {
+        char c = ui_rds_rt_raw[i];
+        if (c == 0x0D) break;
+        if ((uint8_t)c < 0x20U || (uint8_t)c > 0x7EU) c = ' ';
+        ui_rds_rt_text[n++] = c;
+    }
+    while (n > 0U && ui_rds_rt_text[n - 1U] == ' ') n--;
+    ui_rds_rt_text[n] = '\0';
+    ui_rds_rt_len = n;
+    ui_rds_rt_have = (n > 0U);
+    ui_rds_rt_off = 0U;
+}
+
+static bool ui_rds_clear(void)
+{
+    bool had = ui_rds_have || ui_rds_rt_have || ui_rds_pi_valid || ui_rds_pty_valid;
+    ui_rds_have = false;
+    ui_rds_pi_valid = false;
+    ui_rds_pty_valid = false;
+    ui_rds_pi = 0U;
+    ui_rds_pty = 0U;
+    for (uint8_t i = 0U; i < 8U; i++) ui_rds_ps[i] = ' ';
+    ui_rds_ps[8] = '\0';
+    for (uint8_t i = 0U; i < 64U; i++) ui_rds_rt_raw[i] = ' ';
+    ui_rds_rt_raw[64] = '\0';
+    ui_rds_rt_text[0] = '\0';
+    ui_rds_rt_len = 0U;
+    ui_rds_rt_have = false;
+    ui_rds_rt_off = 0U;
+    ui_rds_rt_started = false;
+    ui_rds_prev[0] = ui_rds_prev[1] = ui_rds_prev[2] = ui_rds_prev[3] = 0U;
+    return had;
+}
+
+static bool ui_rds_poll(void)
+{
+    if (!ui_fm_mode()) {
+        if (ui_rds_freq != 0xFFFFFFFFU) {
+            ui_rds_freq = 0xFFFFFFFFU;
+            return ui_rds_clear();
+        }
+        return false;
+    }
+    if (g_radio.freq != ui_rds_freq) {
+        ui_rds_freq = g_radio.freq;
+        return ui_rds_clear();
+    }
+    uint16_t r[6] = {0};
+    if (!tef6686_get_rds(r)) return false;
+    uint16_t st = r[0];
+    if ((st & (1U << 15)) == 0U || (st & (1U << 9)) == 0U || (st & (1U << 13)) != 0U)
+        return false;
+    uint16_t A = r[1], B = r[2], C = r[3], D = r[4];
+    if (A == ui_rds_prev[0] && B == ui_rds_prev[1] &&
+        C == ui_rds_prev[2] && D == ui_rds_prev[3]) return false;
+    ui_rds_prev[0] = A; ui_rds_prev[1] = B; ui_rds_prev[2] = C; ui_rds_prev[3] = D;
+    uint16_t err = r[5];
+    uint8_t ae = (uint8_t)((err >> 14) & 3U);
+    uint8_t be = (uint8_t)((err >> 12) & 3U);
+    uint8_t ce = (uint8_t)((err >> 10) & 3U);
+    uint8_t de = (uint8_t)((err >> 8) & 3U);
+    bool changed = false;
+    if (ae <= 1U && A != 0U && (!ui_rds_pi_valid || ui_rds_pi != A)) {
+        ui_rds_pi = A;
+        ui_rds_pi_valid = true;
+        changed = true;
+    }
+    if (be <= 1U) {
+        uint8_t pty = (uint8_t)((B >> 5) & 0x1FU);
+        if (!ui_rds_pty_valid || ui_rds_pty != pty) {
+            ui_rds_pty = pty;
+            ui_rds_pty_valid = true;
+            changed = true;
+        }
+    }
+    uint8_t gt = (uint8_t)((B >> 12) & 0x0FU);
+    uint8_t ver = (uint8_t)((B >> 11) & 1U);
+    if (gt == 0U && be <= 1U && de <= 1U) {
+        uint8_t off = (uint8_t)((B & 3U) * 2U);
+        char c0 = ui_rds_char((uint8_t)(D >> 8));
+        char c1 = ui_rds_char((uint8_t)(D & 0xFFU));
+        if (ui_rds_ps[off] != c0) { ui_rds_ps[off] = c0; changed = true; }
+        if (ui_rds_ps[off + 1U] != c1) { ui_rds_ps[off + 1U] = c1; changed = true; }
+        ui_rds_have = true;
+    } else if (gt == 2U) {
+        uint8_t ab = (uint8_t)((B >> 4) & 1U);
+        if (ver == 0U && be <= 1U && ce <= 1U && de <= 1U) {
+            if (!ui_rds_rt_started || ui_rds_rt_ver != ver || ui_rds_rt_ab != ab) {
+                for (uint8_t i = 0U; i < 64U; i++) ui_rds_rt_raw[i] = ' ';
+                ui_rds_rt_raw[64] = '\0';
+                ui_rds_rt_started = true;
+                ui_rds_rt_ver = ver;
+                ui_rds_rt_ab = ab;
+                ui_rds_rt_rebuild();
+                changed = true;
+            }
+            uint8_t seg = (uint8_t)(B & 0x0FU);
+            uint8_t off = (uint8_t)(seg * 4U);
+            uint8_t ch[4] = { (uint8_t)(C >> 8), (uint8_t)(C & 0xFFU),
+                              (uint8_t)(D >> 8), (uint8_t)(D & 0xFFU) };
+            bool diff = false;
+            for (uint8_t k = 0U; k < 4U; k++) {
+                char c = (ch[k] == 0x0DU) ? 0x0D : ui_rds_char(ch[k]);
+                if (ui_rds_rt_raw[off + k] != c) { ui_rds_rt_raw[off + k] = c; diff = true; }
+            }
+            if (diff) { ui_rds_rt_rebuild(); changed = true; }
+        } else if (ver == 1U && be <= 1U && de <= 1U) {
+            if (!ui_rds_rt_started || ui_rds_rt_ver != ver || ui_rds_rt_ab != ab) {
+                for (uint8_t i = 0U; i < 64U; i++) ui_rds_rt_raw[i] = ' ';
+                ui_rds_rt_raw[64] = '\0';
+                ui_rds_rt_started = true;
+                ui_rds_rt_ver = ver;
+                ui_rds_rt_ab = ab;
+                ui_rds_rt_rebuild();
+                changed = true;
+            }
+            uint8_t seg = (uint8_t)(B & 0x0FU);
+            uint8_t off = (uint8_t)(seg * 2U);
+            if (off < 32U) {
+                uint8_t ch[2] = { (uint8_t)(D >> 8), (uint8_t)(D & 0xFFU) };
+                bool diff = false;
+                for (uint8_t k = 0U; k < 2U; k++) {
+                    char c = (ch[k] == 0x0DU) ? 0x0D : ui_rds_char(ch[k]);
+                    if (ui_rds_rt_raw[off + k] != c) { ui_rds_rt_raw[off + k] = c; diff = true; }
+                }
+                if (diff) { ui_rds_rt_rebuild(); changed = true; }
+            }
+        }
+    }
+    return changed;
+}
+
+static void ui_draw_rds(void)
+{
+    if (!ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
+    if (ui_rds_have) {
+        uint8_t y = g_radio.free_input ? 30U : 28U;
+        PrintSmallEx(64, y, POS_C, C_FILL, "%s", ui_rds_ps);
+    }
+    if (!g_radio.free_input) {
+        if (ui_rds_pi_valid && ui_rds_pty_valid)
+            PrintSmallEx(64, 33, POS_C, C_FILL, "PI %04X PTY %u", (unsigned)ui_rds_pi, (unsigned)ui_rds_pty);
+        else if (ui_rds_pi_valid)
+            PrintSmallEx(64, 33, POS_C, C_FILL, "PI %04X", (unsigned)ui_rds_pi);
+        else if (ui_rds_pty_valid)
+            PrintSmallEx(64, 33, POS_C, C_FILL, "PTY %u", (unsigned)ui_rds_pty);
+    }
+}
+
+static void ui_draw_rt(void)
+{
+    if (!ui_rds_rt_have || !ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
+    if (ui_rds_rt_len <= 30U) {
+        PrintSmallEx(64, 38, POS_C, C_FILL, "%s", ui_rds_rt_text);
+    } else {
+        char win[31];
+        uint8_t total = (uint8_t)(ui_rds_rt_len + 4U);
+        for (uint8_t i = 0U; i < 30U; i++) {
+            uint8_t idx = (uint8_t)((ui_rds_rt_off + i) % total);
+            win[i] = (idx < ui_rds_rt_len) ? ui_rds_rt_text[idx] : ' ';
+        }
+        win[30] = '\0';
+        PrintSmall(0, 38, "%s", win);
+    }
+}
+
+static void ui_draw_rt_partial(void)
+{
+    if (!ui_backlight_on) return;
+    FillRect(0, 34, 128, 5, C_CLEAR);
+    ui_draw_rt();
+    ST7565_Blit();
+}
 
 static void ui_draw_input_freq(void)
 {
@@ -757,7 +1005,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
 {
     const Band *b = band_at(g_radio.band);
     ST7565_FillScreen(0x00U);
-    ui_draw_smeter(level);
+    if (!g_radio.free_input) ui_draw_smeter(level);
     if (g_radio.free_input) {
         PrintSmall(2, 6, "INPUT %s", FREE_MOD_NAMES[ui_free_mod()]);
     } else if (g_radio.free_mode) {
@@ -772,11 +1020,12 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
         else if (g_radio.ssb_alt == 3U) mn = "PSK";
         PrintSmall(2, 6, "%s %s", b->name, mn);
     }
-    if (ui_msg_until != 0U && ui_now_ms < ui_msg_until) PrintSmallEx(126, 6, POS_R, C_FILL, "%s", ui_msg);
-    else if (ui_scanning) PrintSmallEx(126, 6, POS_R, C_FILL, "SCAN");
-    else if (g_radio.muted) PrintSmallEx(126, 6, POS_R, C_FILL, "MUTE");
-    else if (ui_squelch_closed) PrintSmallEx(126, 6, POS_R, C_FILL, "SQL");
-    else PrintSmallEx(126, 6, POS_R, C_FILL, "V%d", (int)g_radio.volume);
+    if (ui_msg_until != 0U && ui_now_ms < ui_msg_until) PrintSmallEx(64, 6, POS_C, C_FILL, "%s", ui_msg);
+    else if (ui_scanning) PrintSmallEx(64, 6, POS_C, C_FILL, "SCAN");
+    else if (g_radio.muted) PrintSmallEx(64, 6, POS_C, C_FILL, "MUTE");
+    else if (ui_squelch_closed) PrintSmallEx(64, 6, POS_C, C_FILL, "SQL");
+    if (ui_stereo) PrintSmallEx(128, 13, POS_R, C_FILL, "S V%d", (int)g_radio.volume);
+    else PrintSmallEx(128, 13, POS_R, C_FILL, "V%d", (int)g_radio.volume);
     ui_draw_battery(batt_mv);
     if (batt_mv > 0U) {
         uint32_t tenths = ((uint32_t)batt_mv + 50UL) / 100UL;
@@ -789,31 +1038,36 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
         out[oi++] = (char)('0' + tenths % 10U);
         out[oi++] = 'V';
         out[oi] = '\0';
-        PrintSmallEx(94, 6, POS_R, C_FILL, "%s", out);
+        PrintSmallEx(114, 6, POS_R, C_FILL, "%s", out);
     }
-    uint8_t style = ui_disp_style();
     if (g_radio.free_input) {
         ui_draw_input_freq();
     } else {
-        char fs[14];
-        ui_fmt_freq(g_radio.freq, style, fs);
-        PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", fs);
+        char big[12], small[6];
+        ui_fmt_freq_big(g_radio.freq, big);
+        ui_fmt_freq_small(g_radio.freq, small);
+        PrintBiggestDigitsEx(64, 22, POS_C, C_FILL, "%s", big);
+        uint8_t w = ui_big_width(big);
+        uint8_t sx = (uint8_t)(64U - (w >> 1) + w + 1U);
+        PrintSmall(sx, 22, "%s", small);
     }
-    PrintSmallEx(64, 31, POS_C, C_FILL, (style != 0U) ? "MHz" : "kHz");
-    if (level > -200) PrintSmallEx(126, 31, POS_R, C_FILL, "L %d", (int)(level / 10));
+    ui_draw_rds();
+    ui_draw_rt();
     ui_draw_scale();
     char st[10];
+    char bw[16];
     ui_step_label(st);
+    ui_bw_text(bw);
     if (g_radio.free_input) {
         PrintSmallEx(12, 60, POS_C, C_FILL, "< DGT");
         PrintSmallEx(40, 60, POS_C, C_FILL, "DGT >");
-        PrintSmallEx(68, 60, POS_C, C_FILL, "BW %s", ui_bw_label());
+        PrintSmallEx(70, 60, POS_C, C_FILL, "BW %s", bw);
         PrintSmallEx(106, 60, POS_C, C_FILL, "DIRECT");
     } else {
         PrintSmallEx(12, 60, POS_C, C_FILL, "< BND");
         PrintSmallEx(40, 60, POS_C, C_FILL, "BND >");
-        PrintSmallEx(68, 60, POS_C, C_FILL, "BW %s", ui_bw_label());
-        PrintSmallEx(106, 60, POS_C, C_FILL, "STP %s", st);
+        PrintSmallEx(70, 60, POS_C, C_FILL, "BW %s", bw);
+        PrintSmallEx(128, 60, POS_R, C_FILL, "STP %s", st);
     }
     ST7565_Blit();
 }
@@ -897,6 +1151,7 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
         bool ok = (smode == BAND_MODE_FM) ? tef6686_get_quality(q) : tef6686_get_quality_am(q);
         if (ok) {
             *level = (int16_t)q[1];
+            if (smode == BAND_MODE_FM) ui_auto_bw_khz = (uint16_t)((q[5] + 5U) / 10U);
             if (ui_scan_is_station(q, (uint8_t)smode)) { found = true; break; }
         }
         ui_draw(*level, batt_mv);
@@ -1012,8 +1267,8 @@ static void mpx_spectrum_draw(const int8_t *samples)
     if (range < 8) range = 8;
     ST7565_FillScreen(0x00U);
     PrintSmall(2, 6, "MPX FM");
-    char fs[8];
-    ui_fmt_freq(g_radio.freq, BAND_MODE_FM, fs);
+    char fs[12];
+    ui_fmt_freq_big(g_radio.freq, fs);
     PrintSmallEx(126, 6, POS_R, C_FILL, "%s", fs);
     const int16_t base = 59;
     const int16_t maxh = 44;
@@ -1432,7 +1687,7 @@ static void ui_fmsi_get(char *buf) { ui_bool_get(buf, g_radio.fmsi); }
 static void ui_fmsi_adj(int8_t dir) { (void)dir; g_radio.fmsi = !g_radio.fmsi; (void)tef6686_set_fmsi(g_radio.fmsi); (void)tef6686_set_stereo_thr(g_radio.stereo_idx); state_mark_global(ui_now_ms); }
 static void ui_bl_get(char *buf)
 {
-    static const char *const names[4] = { "Off", "30s", "60s", "120s" };
+    static const char *const names[4] = { "10s", "30s", "60s", "120s" };
     const char *s2 = names[g_radio.bl_timeout_idx & 3U];
     uint8_t n = 0U; while (s2[n]) { buf[n] = s2[n]; n++; } buf[n] = '\0';
 }
@@ -1762,7 +2017,7 @@ static void cmd_ui(void)
         buttons[i].long_done = false;
     }
     int8_t acc1 = 0, acc2 = 0;
-    uint32_t t_ms = 0U, lvl_ms = 0U;
+    uint32_t t_ms = 0U, lvl_ms = 0U, rds_ms = 0U, rt_ms = 0U;
     while ((USART1->ISR & USART_ISR_RXNE) != 0U) (void)USART1->RDR;
     systick_init_ms();
     ui_draw(level, batt_mv);
@@ -1772,11 +2027,11 @@ static void cmd_ui(void)
         ui_now_ms = t_ms;
         if ((USART1->ISR & USART_ISR_RXNE) != 0U) { (void)USART1->RDR; break; }
         bool changed = false;
-        uint32_t timeout_ms = 0U;
+        uint32_t timeout_ms = 10000U;
         if (g_radio.bl_timeout_idx == 1U) timeout_ms = 30000U;
         else if (g_radio.bl_timeout_idx == 2U) timeout_ms = 60000U;
         else if (g_radio.bl_timeout_idx == 3U) timeout_ms = 120000U;
-        if (ui_backlight_on && timeout_ms != 0U && (t_ms - ui_idle_ms) >= timeout_ms) {
+        if (ui_backlight_on && (t_ms - ui_idle_ms) >= timeout_ms) {
             ST7565_SetBacklight(false);
             ui_backlight_on = false;
         }
@@ -1790,6 +2045,9 @@ static void cmd_ui(void)
                 ST7565_SetBacklight(true);
                 ui_backlight_on = true;
                 ui_idle_ms = t_ms;
+                lvl_ms = t_ms - 500U;
+                batt_mv = ui_batt_mv();
+                ui_draw(level, batt_mv);
                 p1 = wn1; p2 = wn2;
                 for (uint8_t i = 0U; i < 6U; i++) {
                     uint8_t v = ui_read(buttons[i].port, buttons[i].pin);
@@ -1989,25 +2247,50 @@ static void cmd_ui(void)
         }
         if (t_ms - lvl_ms >= 500U) {
             lvl_ms = t_ms;
-            uint16_t q[7] = {0};
-            BandMode sm = ui_scan_mode();
-            bool ok = (sm == BAND_MODE_FM) ? tef6686_get_quality(q) : tef6686_get_quality_am(q);
-            if (ok) {
-                int16_t lv = (int16_t)q[1];
-                if (lv != level) {
+            bool need_q = ui_backlight_on || (g_radio.squelch > 0U);
+            if (need_q) {
+                uint16_t q[7] = {0};
+                BandMode sm = ui_scan_mode();
+                bool ok = (sm == BAND_MODE_FM) ? tef6686_get_quality(q) : tef6686_get_quality_am(q);
+                if (ok) {
+                    int16_t lv = (int16_t)q[1];
+                    int16_t snr = (int16_t)(((int32_t)lv - (int32_t)(int16_t)q[2]) / 10);
+                    if (snr < 0) snr = 0;
+                    if (snr > 99) snr = 99;
+                    bool meter_changed = (lv != level) || (snr != ui_snr_db);
                     level = lv;
-                    ui_draw_level_partial(level);
+                    ui_snr_db = snr;
+                    if (meter_changed) ui_draw_level_partial(level);
+                    if (sm == BAND_MODE_FM) {
+                        uint16_t abw = (uint16_t)((q[5] + 5U) / 10U);
+                        if (abw != ui_auto_bw_khz) {
+                            ui_auto_bw_khz = abw;
+                            changed = true;
+                        }
+                    }
                 }
+                if (sm == BAND_MODE_FM) {
+                    uint16_t sst = 0U;
+                    if (tef6686_get_status(&sst)) {
+                        bool st = (sst & 0x8000U) != 0U;
+                        if (st != ui_stereo) { ui_stereo = st; changed = true; }
+                    }
+                } else if (ui_stereo) {
+                    ui_stereo = false;
+                    changed = true;
+                }
+                if (ui_update_squelch(ok, q)) changed = true;
             }
-            if (ui_update_squelch(ok, q)) changed = true;
-            uint16_t bmv = ui_batt_mv();
-            if (bmv != batt_mv) {
-                uint32_t old_t = ((uint32_t)batt_mv + 50UL) / 100UL;
-                uint32_t new_t = ((uint32_t)bmv + 50UL) / 100UL;
-                bool old_low = batt_mv > 0U && batt_mv < 3400U;
-                bool new_low = bmv > 0U && bmv < 3400U;
-                batt_mv = bmv;
-                if (old_t != new_t || old_low != new_low) ui_draw_batt_partial(batt_mv);
+            if (ui_backlight_on) {
+                uint16_t bmv = ui_batt_mv();
+                if (bmv != batt_mv) {
+                    uint32_t old_t = ((uint32_t)batt_mv + 50UL) / 100UL;
+                    uint32_t new_t = ((uint32_t)bmv + 50UL) / 100UL;
+                    bool old_low = batt_mv > 0U && batt_mv < 3400U;
+                    bool new_low = bmv > 0U && bmv < 3400U;
+                    batt_mv = bmv;
+                    if (old_t != new_t || old_low != new_low) ui_draw_batt_partial(batt_mv);
+                }
             }
         }
         if (g_radio.free_input) {
@@ -2024,8 +2307,21 @@ static void cmd_ui(void)
                 ui_draw_batt_partial(batt_mv);
             }
         }
+        if (t_ms - rds_ms >= 100U) {
+            rds_ms = t_ms;
+            if (ui_backlight_on && ui_rds_poll()) changed = true;
+        }
+        if (t_ms - rt_ms >= 300U) {
+            rt_ms = t_ms;
+            if (ui_backlight_on && ui_rds_rt_have && ui_rds_rt_len > 30U && ui_fm_mode() &&
+                ui_rds_freq == g_radio.freq) {
+                uint8_t total = (uint8_t)(ui_rds_rt_len + 4U);
+                ui_rds_rt_off = (uint8_t)((ui_rds_rt_off + 1U) % total);
+                ui_draw_rt_partial();
+            }
+        }
         state_poll(t_ms);
-        if (changed) ui_draw(level, batt_mv);
+        if (changed && ui_backlight_on) ui_draw(level, batt_mv);
     }
     state_poll(t_ms + 1000U);
     SysTick->CTRL = 0U;

@@ -619,6 +619,11 @@ bool tef6686_get_quality_am(uint16_t q[7])
     return tef6686_get_cmd(TEF_MOD_AM, 128U, q, 7U);
 }
 
+bool tef6686_get_rds(uint16_t r[6])
+{
+    return tef6686_get_cmd(TEF_MOD_FM, 130U, r, 6U);
+}
+
 bool tef6686_get_status(uint16_t *status)
 {
     return tef6686_get_cmd(TEF_MOD_FM, 133U, status, 1U);

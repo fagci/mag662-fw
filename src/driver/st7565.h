@@ -30,5 +30,6 @@ void ST7565_SelectColumnAndLine(uint8_t Column, uint8_t Line);
 void ST7565_WriteByte(uint8_t Value);
 void ST7565_SetContrast(uint8_t contrast);
 void ST7565_SetBacklight(bool on);
+void ST7565_SetDisplayOn(bool on);
 
 #endif

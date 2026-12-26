@@ -48,6 +48,32 @@ static void gpio_out_pin(uint8_t pin, uint8_t high)
     else GPIOA->BSRR = (1UL << (pin + 16U));
 }
 
+#define BL_PWM_ARR 799U
+#define BL_PWM_ON  400U
+
+static void backlight_pwm_init(void)
+{
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
+    RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
+    /* PA3 AF2 = TIM2_CH4 */
+    uint32_t shift = (uint32_t)PIN_BL_PIN * 2U;
+    uint32_t pos = (uint32_t)PIN_BL_PIN * 4U;
+    GPIOA->MODER = (GPIOA->MODER & ~(3UL << shift)) | (2UL << shift);
+    GPIOA->OTYPER &= ~(1UL << PIN_BL_PIN);
+    GPIOA->PUPDR &= ~(3UL << shift);
+    GPIOA->AFR[0] = (GPIOA->AFR[0] & ~(0xFUL << pos)) | (2UL << pos);
+    TIM2->CR1 = 0U;
+    TIM2->PSC = 0U;
+    TIM2->ARR = BL_PWM_ARR;
+    TIM2->CCR4 = 0U;
+    TIM2->CCMR2 = (TIM2->CCMR2 & ~TIM_CCMR2_OC4M) |
+                  (6UL << TIM_CCMR2_OC4M_Pos);
+    TIM2->CCMR2 |= TIM_CCMR2_OC4PE;
+    TIM2->CCER |= TIM_CCER_CC4E;
+    TIM2->EGR = TIM_EGR_UG;
+    TIM2->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+}
+
 static void SPI_Init(void)
 {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
@@ -55,7 +81,7 @@ static void SPI_Init(void)
 
     gpio_out_pin(PIN_A0_PIN, 0U);
     gpio_out_pin(PIN_RST_PIN, 1U);
-    gpio_out_pin(PIN_BL_PIN, 1U); /* backlight on */
+    backlight_pwm_init();
 
     gpio_af0(GPIOA, 5U); /* SCK */
     gpio_af0(GPIOA, 7U); /* MOSI */
@@ -298,5 +324,12 @@ void ST7565_SetContrast(uint8_t contrast) {
 
 void ST7565_SetBacklight(bool on)
 {
-    gpio_out_pin(PIN_BL_PIN, on ? 1U : 0U);
+    TIM2->CCR4 = on ? BL_PWM_ON : 0U;
+}
+
+void ST7565_SetDisplayOn(bool on)
+{
+    if (!CS_Assert()) return;
+    ST7565_WriteByte((uint8_t)(ST7565_CMD_DISPLAY_ON_OFF | (on ? 1U : 0U)));
+    CS_Release();
 }
