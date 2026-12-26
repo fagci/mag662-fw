@@ -404,6 +404,8 @@ static void ui_apply_mute(void)
 
 static void ui_apply_settings(void)
 {
+    tef6686_set_cw_pitch((uint16_t)(400U + (uint16_t)(g_radio.cw_pitch_idx % 7U) * 100U));
+    tef6686_set_rtty_shift(g_radio.rtty_mode == 1U ? 450U : 170U);
     uint16_t us = (g_radio.deemp_idx == 0U) ? 500U : (g_radio.deemp_idx == 1U) ? 750U : 0U;
     (void)tef6686_set_deemphasis(us);
     (void)tef6686_set_softmute(g_radio.softmute_on);
@@ -1220,7 +1222,9 @@ static void rtty_sample(int16_t i, int16_t q, int16_t pi, int16_t pq, uint32_t n
             rtty.code = 0U;
         }
     } else {
-        uint32_t center = rtty.start3 + (uint32_t)(((int)rtty.bit * 2 + 3) * 66) / 2U;
+        static const uint8_t bt3[3] = { 66U, 60U, 40U };
+        uint32_t bit_t3 = bt3[g_radio.rtty_mode > 2U ? 0U : g_radio.rtty_mode];
+        uint32_t center = rtty.start3 + (uint32_t)(((int)rtty.bit * 2 + 3) * (int)bit_t3) / 2U;
         const uint32_t half = 16U;
         if (t3 >= center - half && t3 <= center + half) {
             rtty.sum = (int8_t)(rtty.sum + (mark ? 1 : -1));
@@ -2102,6 +2106,46 @@ static void ui_bright_adj(int8_t dir)
     ST7565_SetBacklightLevel(v);
     state_mark_global(ui_now_ms);
 }
+static void ui_cwpitch_get(char *buf)
+{
+    uint8_t v = g_radio.cw_pitch_idx;
+    if (v > 6U) v = 3U;
+    uint16_t hz = (uint16_t)(400U + (uint16_t)v * 100U);
+    char tmp[8];
+    ui_u32_str(hz, tmp);
+    uint8_t n = 0U; while (tmp[n]) { buf[n] = tmp[n]; n++; } buf[n] = '\0';
+}
+static void ui_cwpitch_adj(int8_t dir)
+{
+    uint8_t v = g_radio.cw_pitch_idx;
+    if (v > 6U) v = 3U;
+    v = (dir > 0) ? (uint8_t)((v + 1U) % 7U) : (uint8_t)((v + 6U) % 7U);
+    g_radio.cw_pitch_idx = v;
+    (void)ui_apply_all();
+    state_mark_global(ui_now_ms);
+}
+static void ui_rttymode_get(char *buf)
+{
+    static const char *const names[3] = { "45/170", "50/450", "75/170" };
+    const char *s2 = names[g_radio.rtty_mode > 2U ? 0U : g_radio.rtty_mode];
+    uint8_t n = 0U; while (s2[n]) { buf[n] = s2[n]; n++; } buf[n] = '\0';
+}
+static void ui_rttymode_adj(int8_t dir)
+{
+    uint8_t v = g_radio.rtty_mode;
+    if (v > 2U) v = 0U;
+    v = (dir > 0) ? (uint8_t)((v + 1U) % 3U) : (uint8_t)((v + 2U) % 3U);
+    g_radio.rtty_mode = v;
+    (void)ui_apply_all();
+    state_mark_global(ui_now_ms);
+}
+static void ui_cwnarrow_get(char *buf) { ui_bool_get(buf, g_radio.cw_narrow); }
+static void ui_cwnarrow_adj(int8_t dir)
+{
+    (void)dir;
+    g_radio.cw_narrow = !g_radio.cw_narrow;
+    state_mark_global(ui_now_ms);
+}
 static void ui_contrast_get(char *buf)
 {
     if (g_radio.contrast >= 10U) { buf[0] = (char)('0' + g_radio.contrast / 10U); buf[1] = (char)('0' + g_radio.contrast % 10U); buf[2] = '\0'; }
@@ -2132,6 +2176,9 @@ static const UiMenuItem UI_MENU[] = {
     { "AM AGC", ui_amagc_get, ui_amagc_adj },
     { "Highcut", ui_hc_get, ui_hc_adj },
     { "Mono/Stereo", ui_mono_get, ui_mono_adj },
+    { "CW pitch", ui_cwpitch_get, ui_cwpitch_adj },
+    { "RTTY mode", ui_rttymode_get, ui_rttymode_adj },
+    { "CW filt", ui_cwnarrow_get, ui_cwnarrow_adj },
     { "Contrast", ui_contrast_get, ui_contrast_adj },
     { "Bright", ui_bright_get, ui_bright_adj },
     { "Backlight", ui_bl_get, ui_bl_adj },
@@ -2319,11 +2366,73 @@ static void ui_found_adj(int8_t dir)
     (void)ui_apply_all();
 }
 
+static uint16_t ui_cw_search(void)
+{
+    uint32_t best = 0U;
+    uint16_t best_hz = 0U;
+    for (uint16_t hz = 300U; hz <= 1300U; hz += 100U) {
+        if (!tef6686_set_tone_step(hz, false)) return 0U;
+        for (uint8_t k = 0U; k < 5U; k++) wait_ms_1();
+        uint32_t top = 0U;
+        for (uint8_t k = 0U; k < 30U; k++) {
+            wait_ms_1();
+            int16_t re = 0, im = 0;
+            if (tef6686_read_tone(&re, &im)) {
+                uint32_t mag = (uint32_t)(ui_abs32(re) + ui_abs32(im));
+                if (mag > top) top = mag;
+            }
+        }
+        if (top > best) { best = top; best_hz = hz; }
+    }
+    if (best < 1500U || best_hz == 0U) return 0U;
+    if (!tef6686_set_tone_step(best_hz, false)) return 0U;
+    wait_ms_1(); wait_ms_1();
+    int32_t ratio_sum = 0; uint8_t n = 0U;
+    int16_t pi = 0, pq = 0; bool have = false;
+    for (uint8_t k = 0U; k < 80U && n < 12U; k++) {
+        wait_ms_1();
+        int16_t ri = 0, rq = 0;
+        if (!tef6686_read_tone(&ri, &rq)) continue;
+        if (have) {
+            int32_t ii = ri >> 3, qq = rq >> 3, pii = pi >> 3, pqq = pq >> 3;
+            int32_t dot = ii * pii + qq * pqq;
+            int32_t cross = qq * pii - ii * pqq;
+            if (dot > 1000) { ratio_sum += (cross * 1000) / dot; n++; }
+        }
+        pi = ri; pq = rq; have = true;
+    }
+    int32_t res = 0;
+    if (n) res = (ratio_sum / (int32_t)n) * 159 / 1000;
+    int32_t tone = (int32_t)best_hz + res;
+    if (tone < 300) tone = 300;
+    if (tone > 1400) tone = 1400;
+    return (uint16_t)tone;
+}
+static void ui_zero_get(char *buf) { buf[0] = '-'; buf[1] = '\0'; }
+static void ui_zero_adj(int8_t dir)
+{
+    (void)dir;
+    uint8_t m = ui_txt_mode_now();
+    if (m == 0U) return;
+    uint16_t tone = ui_cw_search();
+    if (tone == 0U) return;
+    int32_t ref = (m == 1U) ? (int32_t)(400U + (uint16_t)(g_radio.cw_pitch_idx % 7U) * 100U) : 1000;
+    int32_t df10 = ((int32_t)tone - ref) / 10;
+    if (df10 == 0) return;
+    int32_t nf = (int32_t)g_radio.freq + df10;
+    if (nf < 1) nf = 1;
+    g_radio.freq = (uint32_t)nf;
+    if (g_radio.free_mode) { g_radio.free_freq = (uint32_t)nf; state_mark_global(ui_now_ms); }
+    else { g_radio.band_freq[g_radio.band] = (uint32_t)nf; state_mark_band(g_radio.band, ui_now_ms); }
+    (void)ui_apply_all();
+}
+
 static const UiMenuItem UI_TUNE_MENU[] = {
     { "Mode",  ui_tmode_get, ui_tmode_adj },
     { "Mod",   ui_tmod_get,  ui_tmod_adj  },
     { "Step",  ui_tstep_get, ui_tstep_adj },
     { "Found", ui_found_get, ui_found_adj },
+    { "Zero",  ui_zero_get,  ui_zero_adj  },
 };
 #define UI_TUNE_MENU_COUNT ((uint8_t)(sizeof(UI_TUNE_MENU) / sizeof(UI_TUNE_MENU[0])))
 static uint8_t ui_tune_menu_idx;
@@ -2764,7 +2873,8 @@ static void cmd_ui(void)
         if (ui_txt_mode != 0U && ui_backlight_on) {
             if (t_ms - ui_txt_step_ms >= 500U) {
                 ui_txt_step_ms = t_ms;
-                (void)tef6686_set_tone_step(ui_txt_mode == 1U ? 700U : 1000U);
+                uint16_t thz = (ui_txt_mode == 1U) ? (uint16_t)(400U + (uint16_t)(g_radio.cw_pitch_idx % 7U) * 100U) : 1000U;
+                (void)tef6686_set_tone_step(thz, ui_txt_mode == 1U && g_radio.cw_narrow);
             }
             int16_t ti = 0, tq = 0;
             if (tef6686_read_tone(&ti, &tq)) {

@@ -194,6 +194,8 @@ static uint8_t s_volume = 65U;
 static bool s_muted;
 static bool s_patch_ssb;
 static bool s_patch_known;
+static uint16_t s_cw_pitch = 700U;
+static uint16_t s_rtty_shift = 170U;
 
 bool tef6686_write_memory(uint16_t addr, uint16_t val)
 {
@@ -553,8 +555,8 @@ bool tef6686_tune_ssb_mode(uint32_t freq10, uint8_t mode)
     bool usb = true;
     if (mode == 0U) usb = false;
     else if (mode == 1U) usb = true;
-    else if (mode == 2U) { station -= 700; usb = true; }
-    else if (mode == 3U) { station -= 1085; usb = true; }
+    else if (mode == 2U) { station -= (int32_t)s_cw_pitch; usb = true; }
+    else if (mode == 3U) { station -= (int32_t)(1000U + s_rtty_shift / 2U); usb = true; }
     else if (mode == 4U) { station -= 1000; usb = true; }
     int32_t half = 500;
     int32_t tuned;
@@ -629,7 +631,10 @@ bool tef6686_get_rds(uint16_t r[6])
     return tef6686_get_cmd(TEF_MOD_FM, 130U, r, 6U);
 }
 
-bool tef6686_set_tone_step(uint16_t hz)
+void tef6686_set_cw_pitch(uint16_t hz) { s_cw_pitch = hz; }
+void tef6686_set_rtty_shift(uint16_t shift) { s_rtty_shift = shift; }
+
+bool tef6686_set_tone_step(uint16_t hz, bool narrow)
 {
     static uint16_t denom = 40625U;
     static bool known = false;
@@ -642,7 +647,7 @@ bool tef6686_set_tone_step(uint16_t hz)
     }
     int32_t step = ((int32_t)hz * 65536L) / (int32_t)denom;
     if (!tef6686_write_memory(0x07FDU, (uint16_t)(int16_t)step)) return false;
-    return tef6686_write_memory(0x0802U, 0U);
+    return tef6686_write_memory(0x0802U, narrow ? 1U : 0U);
 }
 
 bool tef6686_read_tone(int16_t *re, int16_t *im)

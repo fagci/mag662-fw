@@ -77,6 +77,9 @@ static uint32_t pack_extra(void)
     v |= ((uint32_t)(g_radio.stereo_idx & 3U)) << 8;
     if (g_radio.fmsi) v |= (1UL << 10);
     v |= ((uint32_t)(g_radio.brightness & 0x0FU)) << 11;
+    v |= ((uint32_t)(g_radio.cw_pitch_idx & 7U)) << 15;
+    v |= ((uint32_t)(g_radio.rtty_mode & 3U)) << 18;
+    if (g_radio.cw_narrow) v |= (1UL << 20);
     return v;
 }
 
@@ -109,6 +112,9 @@ void state_init(void)
     g_radio.mono = false;
     g_radio.bl_timeout_idx = 0U;
     g_radio.brightness = 5U;
+    g_radio.cw_pitch_idx = 3U;
+    g_radio.rtty_mode = 0U;
+    g_radio.cw_narrow = false;
     g_radio.digit_idx = 2U;
     g_radio.scan_thr = 3U;
     g_radio.nb_am = 0U;
@@ -156,6 +162,11 @@ void state_init(void)
         g_radio.fmsi = ((ex >> 10) & 1U) != 0U;
         g_radio.brightness = (uint8_t)((ex >> 11) & 0x0FU);
         if (g_radio.brightness < 1U || g_radio.brightness > 10U) g_radio.brightness = 5U;
+        g_radio.cw_pitch_idx = (uint8_t)((ex >> 15) & 7U);
+        if (g_radio.cw_pitch_idx > 6U) g_radio.cw_pitch_idx = 3U;
+        g_radio.rtty_mode = (uint8_t)((ex >> 18) & 3U);
+        if (g_radio.rtty_mode > 2U) g_radio.rtty_mode = 0U;
+        g_radio.cw_narrow = ((ex >> 20) & 1U) != 0U;
         if (g_radio.free_mod >= 10U) g_radio.free_mod = 0U;
         if (g_radio.free_step >= 12U) g_radio.free_step = 3U;
         uint32_t ff = eeprom_read32(STORE_OFF_FREE_FREQ);

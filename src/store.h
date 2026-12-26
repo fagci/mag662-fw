@@ -24,6 +24,9 @@ typedef struct {
     bool mono;
     uint8_t bl_timeout_idx;
     uint8_t brightness;
+    uint8_t cw_pitch_idx;
+    uint8_t rtty_mode;
+    bool cw_narrow;
     uint8_t digit_idx;
     uint8_t scan_thr;
     uint8_t nb_am;
