@@ -526,12 +526,16 @@ bool tef6686_tune_am_sam(uint32_t freq10)
     if (!ensure_variant(TEF_VARIANT_SSB)) return false;
     if (!s_sam) {
         if (!tef6686_write_memory(0x0803U, 1U)) return false;
+        (void)tef6686_write_memory(0x07FDU, 0U);
+        (void)tef6686_write_memory(0x07FCU, 0U);
+        (void)tef6686_write_memory(0x0802U, 0U);
         s_sam = true;
     }
     int32_t station_hz = (int32_t)(freq10 * 10U);
     int32_t tuned = (station_hz - 500 + 500) / 1000 * 1000;
     int32_t shift_hz = tuned + 500 - station_hz;
     int32_t shift = shift_hz * 65536 / 40612;
+    if (tuned >= 2300000) shift = -shift;
     uint16_t pshift[2] = { 5U, (uint16_t)(int16_t)(16384 + shift) };
     if (!tef6686_set_cmd(TEF_MOD_AM, 1U, pshift, 2U)) return false;
     uint16_t ptune[2] = { 1U, (uint16_t)(tuned / 1000) };
@@ -560,6 +564,7 @@ bool tef6686_tune_ssb_mode(uint32_t freq10, uint8_t mode)
     if (tuned > 30000000) tuned = 30000000;
     int32_t shift_hz = tuned + half - station;
     int32_t shift = shift_hz * 65536 / 40612;
+    if (tuned >= 2300000) shift = -shift;
     uint16_t pshift[2] = { 5U, (uint16_t)(int16_t)(16384 + shift) };
     if (!tef6686_set_cmd(TEF_MOD_AM, 1U, pshift, 2U)) return false;
     uint16_t ptune[2] = { 1U, (uint16_t)(tuned / 1000) };
