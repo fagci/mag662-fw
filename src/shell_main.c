@@ -807,6 +807,8 @@ static uint8_t ui_txt_mode;
 static char ui_rds_ps[9] = "        ";
 static bool ui_rds_have;
 static uint16_t ui_rds_pi;
+static uint32_t ui_rds_af[8];
+static uint8_t ui_rds_af_count;
 static uint16_t ui_rds_pi_cand;
 static uint8_t ui_rds_pi_cnt;
 static uint8_t ui_rds_pty;
@@ -851,6 +853,7 @@ static bool ui_rds_clear(void)
     ui_rds_pi_valid = false;
     ui_rds_pty_valid = false;
     ui_rds_pi = 0U;
+    ui_rds_af_count = 0U;
     ui_rds_pi_cand = 0U;
     ui_rds_pi_cnt = 0U;
     ui_rds_pty = 0U;
@@ -918,6 +921,22 @@ static bool ui_rds_poll(void)
     }
     uint8_t gt = (uint8_t)((B >> 12) & 0x0FU);
     uint8_t ver = (uint8_t)((B >> 11) & 1U);
+    if (gt == 0U && ver == 0U && ce <= 1U) {
+        uint8_t codes[2] = { (uint8_t)(C >> 8), (uint8_t)(C & 0xFFU) };
+        for (uint8_t ci = 0U; ci < 2U; ci++) {
+            uint8_t cd = codes[ci];
+            if (cd >= 1U && cd <= 204U) {
+                uint32_t af = 8750000UL + (uint32_t)cd * 10000UL;
+                bool dup = false;
+                for (uint8_t ai = 0U; ai < ui_rds_af_count; ai++)
+                    if (ui_rds_af[ai] == af) dup = true;
+                if (!dup && ui_rds_af_count < 8U) {
+                    ui_rds_af[ui_rds_af_count++] = af;
+                    changed = true;
+                }
+            }
+        }
+    }
     if (gt == 0U && be <= 1U && de <= 1U) {
         uint8_t off = (uint8_t)((B & 3U) * 2U);
         char c0 = ui_rds_char((uint8_t)(D >> 8));
@@ -1357,6 +1376,34 @@ static uint8_t ui_db_approx(int32_t num, int32_t den)
     return (uint8_t)(lg * 6U);
 }
 
+static void ui_append_freq1(uint32_t f10, char *out)
+{
+    uint32_t t = f10 / 10000U;
+    char tmp[12];
+    ui_u32_str(t / 10U, tmp);
+    uint8_t n = 0U;
+    while (out[n]) n++;
+    for (uint8_t i = 0U; tmp[i]; i++) out[n++] = tmp[i];
+    out[n++] = '.';
+    out[n++] = (char)('0' + (t % 10U));
+    out[n] = '\0';
+}
+static void ui_draw_rds_af(void)
+{
+    if (ui_txt_mode != 0U || !ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
+    if (ui_rds_af_count == 0U) return;
+    char buf[24];
+    uint8_t n = 0U;
+    buf[n++] = 'A'; buf[n++] = 'F'; buf[n++] = ' ';
+    buf[n] = '\0';
+    ui_append_freq1(ui_rds_af[0], buf);
+    if (ui_rds_af_count > 1U) {
+        buf[n++] = ' ';
+        buf[n] = '\0';
+        ui_append_freq1(ui_rds_af[1], buf);
+    }
+    PrintSmallEx(64, 6, POS_C, C_FILL, "%s", buf);
+}
 static void ui_draw_txt_details(void)
 {
     if (ui_txt_mode == 0U) return;
@@ -1415,7 +1462,8 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     else if (ui_scanning) PrintSmallEx(64, 6, POS_C, C_FILL, "SCAN");
     else if (g_radio.muted) PrintSmallEx(64, 6, POS_C, C_FILL, "MUTE");
     else if (ui_squelch_closed) PrintSmallEx(64, 6, POS_C, C_FILL, "SQL");
-    else ui_draw_txt_details();
+    else if (ui_txt_mode != 0U) ui_draw_txt_details();
+    else ui_draw_rds_af();
     if (ui_stereo) PrintSmallEx(128, 13, POS_R, C_FILL, "S V%d", (int)g_radio.volume);
     else PrintSmallEx(128, 13, POS_R, C_FILL, "V%d", (int)g_radio.volume);
     ui_draw_battery(batt_mv);
