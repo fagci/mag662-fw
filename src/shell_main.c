@@ -549,7 +549,7 @@ static bool ui_scan_is_station(const uint16_t q[7], uint8_t mode)
     uint16_t noise = q[2];
     uint16_t co = q[3];
     uint8_t t = g_radio.scan_thr;
-    if (t < 1U || t > 10U) t = 3U;
+    if (t < 1U || t > 15U) t = 3U;
     if (mode == BAND_MODE_FM) {
         int thr = 60 + (int)t * 40; /* t=3 -> 180 */
         return level > thr && noise < 280U && co < 250U;
@@ -1984,7 +1984,7 @@ static void ui_squelch_adj(int8_t dir)
 static void ui_scan_thr_get(char *buf)
 {
     uint8_t v = g_radio.scan_thr;
-    if (v < 1U || v > 10U) v = 3U;
+    if (v < 1U || v > 15U) v = 3U;
     uint8_t n = 0U;
     if (v >= 10U) buf[n++] = '1';
     buf[n++] = (char)('0' + (v % 10U));
@@ -1993,9 +1993,9 @@ static void ui_scan_thr_get(char *buf)
 static void ui_scan_thr_adj(int8_t dir)
 {
     uint8_t v = g_radio.scan_thr;
-    if (v < 1U || v > 10U) v = 3U;
-    if (dir > 0) v = (uint8_t)((v % 10U) + 1U);
-    else v = (v == 1U) ? 10U : (uint8_t)(v - 1U);
+    if (v < 1U || v > 15U) v = 3U;
+    if (dir > 0) v = (uint8_t)((v % 15U) + 1U);
+    else v = (v == 1U) ? 15U : (uint8_t)(v - 1U);
     g_radio.scan_thr = v;
     state_mark_global(ui_now_ms);
 }

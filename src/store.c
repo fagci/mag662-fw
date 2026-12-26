@@ -142,7 +142,7 @@ void state_init(void)
         g_radio.bl_timeout_idx = (uint8_t)((fw >> 21) & 3U);
         g_radio.digit_idx = (uint8_t)((fw >> 23) & 7U);
         g_radio.scan_thr = (uint8_t)((fw >> 26) & 0x0FU);
-        if (g_radio.scan_thr < 1U || g_radio.scan_thr > 10U) g_radio.scan_thr = 3U;
+        if (g_radio.scan_thr < 1U || g_radio.scan_thr > 15U) g_radio.scan_thr = 3U;
         uint32_t ex = eeprom_read32(STORE_OFF_EXTRA);
         g_radio.nb_am = (uint8_t)(ex & 7U);
         if (g_radio.nb_am > 5U) g_radio.nb_am = 0U;
