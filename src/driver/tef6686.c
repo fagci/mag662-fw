@@ -40,7 +40,7 @@ void tef6686_bus_init(void)
     RCC->APB1RSTR &= ~RCC_APB1RSTR_I2C1RST;
     RCC->APB1ENR |= RCC_APB1ENR_I2C1EN;
     I2C1->CR1 = 0U;
-    I2C1->TIMINGR = 0x30420F13U;
+    I2C1->TIMINGR = 0x00310B15U;
     I2C1->CR2 = 0U;
     I2C1->CR1 = I2C_CR1_PE;
 }
@@ -627,6 +627,32 @@ bool tef6686_get_quality_am(uint16_t q[7])
 bool tef6686_get_rds(uint16_t r[6])
 {
     return tef6686_get_cmd(TEF_MOD_FM, 130U, r, 6U);
+}
+
+bool tef6686_set_tone_step(uint16_t hz)
+{
+    static uint16_t denom = 40625U;
+    static bool known = false;
+    if (!known) {
+        uint16_t osc = 0U;
+        if (tef_read_memory(0x0D75U, &osc)) {
+            denom = (osc == 1U) ? 42187U : 40625U;
+            known = true;
+        }
+    }
+    int32_t step = ((int32_t)hz * 65536L) / (int32_t)denom;
+    if (!tef6686_write_memory(0x07FDU, (uint16_t)(int16_t)step)) return false;
+    return tef6686_write_memory(0x0802U, 0U);
+}
+
+bool tef6686_read_tone(int16_t *re, int16_t *im)
+{
+    uint16_t r = 0U, q = 0U;
+    if (!tef_read_memory(0x07FEU, &r)) return false;
+    if (!tef_read_memory(0x07FFU, &q)) return false;
+    *re = (int16_t)r;
+    *im = (int16_t)q;
+    return true;
 }
 
 bool tef6686_get_status(uint16_t *status)

@@ -784,6 +784,7 @@ static void ui_bw_text(char *out)
     out[n] = '\0';
 }
 
+static uint8_t ui_txt_mode;
 static char ui_rds_ps[9] = "        ";
 static bool ui_rds_have;
 static uint16_t ui_rds_pi;
@@ -943,7 +944,7 @@ static bool ui_rds_poll(void)
 
 static void ui_draw_rds(void)
 {
-    if (!ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
+    if (ui_txt_mode != 0U || !ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
     if (ui_rds_have) {
         uint8_t y = g_radio.free_input ? 30U : 28U;
         PrintSmallEx(64, y, POS_C, C_FILL, "%s", ui_rds_ps);
@@ -960,7 +961,7 @@ static void ui_draw_rds(void)
 
 static void ui_draw_rt(void)
 {
-    if (!ui_rds_rt_have || !ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
+    if (ui_txt_mode != 0U || !ui_rds_rt_have || !ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
     if (ui_rds_rt_len <= 30U) {
         PrintSmallEx(64, 38, POS_C, C_FILL, "%s", ui_rds_rt_text);
     } else {
@@ -981,6 +982,330 @@ static void ui_draw_rt_partial(void)
     FillRect(0, 34, 128, 5, C_CLEAR);
     ui_draw_rt();
     ST7565_Blit();
+}
+
+
+/* ---------------- CW / RTTY / PSK31 text decoders ---------------- */
+#define TXT_LINES 3
+#define TXT_COLS  30
+static char ui_txt[TXT_LINES][TXT_COLS + 1];
+static uint8_t ui_txt_row, ui_txt_len;
+static bool ui_txt_dirty;
+static uint8_t ui_txt_last_mode = 0xFFU;
+static uint32_t ui_txt_freq = 0xFFFFFFFFU;
+static uint32_t ui_txt_step_ms;
+static uint32_t ui_txt_sample_ms;
+static bool ui_txt_have_prev;
+static int16_t ui_txt_prev_i, ui_txt_prev_q;
+
+static int32_t ui_abs32(int32_t v) { return v < 0 ? -v : v; }
+
+static uint8_t ui_txt_mode_now(void)
+{
+    if (g_radio.free_input) return 0U;
+    if (g_radio.free_mode) {
+        uint8_t m = ui_free_mod();
+        if (m == FREE_MOD_CW) return 1U;
+        if (m == FREE_MOD_RTTY) return 2U;
+        if (m == FREE_MOD_PSK) return 3U;
+        return 0U;
+    }
+    const Band *b = band_at(g_radio.band);
+    if (b->mode == BAND_MODE_LSB || b->mode == BAND_MODE_USB) {
+        if (g_radio.ssb_alt == 1U) return 1U;
+        if (g_radio.ssb_alt == 2U) return 2U;
+        if (g_radio.ssb_alt == 3U) return 3U;
+    }
+    return 0U;
+}
+
+static void ui_txt_reset(void)
+{
+    for (uint8_t r = 0U; r < TXT_LINES; r++) ui_txt[r][0] = '\0';
+    ui_txt_row = 0U;
+    ui_txt_len = 0U;
+    ui_txt_dirty = false;
+}
+
+static void ui_txt_add(char c)
+{
+    if (c == '\r' || c == '\n') c = ' ';
+    if (c == ' ' && (ui_txt_len == 0U || ui_txt[ui_txt_row][ui_txt_len - 1U] == ' ')) return;
+    if (ui_txt_len >= TXT_COLS) {
+        if (ui_txt_row < TXT_LINES - 1U) {
+            ui_txt_row++;
+        } else {
+            for (uint8_t r = 0U; r < TXT_LINES - 1U; r++)
+                for (uint8_t i = 0U; i <= TXT_COLS; i++) ui_txt[r][i] = ui_txt[r + 1U][i];
+        }
+        ui_txt_len = 0U;
+        ui_txt[ui_txt_row][0] = '\0';
+    }
+    ui_txt[ui_txt_row][ui_txt_len++] = c;
+    ui_txt[ui_txt_row][ui_txt_len] = '\0';
+    ui_txt_dirty = true;
+}
+
+static void ui_draw_text(void)
+{
+    if (ui_txt_mode == 0U) return;
+    for (uint8_t r = 0U; r < TXT_LINES; r++) {
+        if (ui_txt[r][0]) PrintSmall(1, (uint8_t)(28U + r * 5U), "%s", ui_txt[r]);
+    }
+}
+
+static void ui_draw_text_partial(void)
+{
+    if (!ui_backlight_on) return;
+    FillRect(0, 24, 128, 15, C_CLEAR);
+    ui_draw_text();
+    ST7565_Blit();
+}
+
+/* CW */
+static const char ui_morse[65] = "**ETIANMSURWDKGOHVF*L*PJBXCYZQ**54*3***2**+****16=/*****7***8*90";
+typedef struct {
+    bool down, pending, spaced;
+    uint32_t changed, edge;
+    int32_t level, peak, noise;
+    uint16_t marks[12];
+    uint16_t limit;
+    uint8_t markCount, code;
+} CwState;
+static CwState cw;
+static void cw_reset(void)
+{
+    cw = (CwState){0};
+    cw.spaced = true;
+    cw.code = 1U;
+    cw.limit = 120U;
+}
+static void cw_sample(int16_t i, int16_t q, uint32_t now_ms)
+{
+    int32_t mag = ui_abs32(i) + ui_abs32(q);
+    cw.level = (cw.level * 3 + mag) / 4;
+    if (cw.level > cw.peak) cw.peak = cw.level;
+    else cw.peak -= cw.peak >> 12;
+    int32_t thr = cw.peak / 2;
+    int32_t n5 = cw.noise * 5 + 100;
+    if (n5 > thr) thr = n5;
+    bool key = cw.level > (cw.down ? (thr * 7) / 10 : thr);
+    if (!key && !cw.down) cw.noise += (cw.level - cw.noise) / 100;
+    if (key == cw.down) {
+        cw.edge = now_ms;
+    } else {
+        uint32_t minlen = (uint32_t)cw.limit / 8U;
+        if (minlen < 6U) minlen = 6U;
+        if (minlen > 20U) minlen = 20U;
+        if (now_ms - cw.edge >= minlen) {
+            uint32_t length = cw.edge - cw.changed;
+            cw.down = key;
+            cw.changed = cw.edge;
+            if (!cw.down && length <= 1500U) {
+                if (cw.markCount == 12U) {
+                    for (uint8_t k = 0U; k < 11U; k++) cw.marks[k] = cw.marks[k + 1U];
+                    cw.markCount--;
+                }
+                cw.marks[cw.markCount++] = (uint16_t)length;
+                uint16_t shortest = 65535U, longest = 0U;
+                for (uint8_t k = 0U; k < cw.markCount; k++)
+                    if (cw.marks[k] < shortest) shortest = cw.marks[k];
+                for (uint8_t k = 0U; k < cw.markCount; k++)
+                    if (cw.marks[k] <= (uint16_t)(shortest * 5U) && cw.marks[k] > longest) longest = cw.marks[k];
+                if (longest >= (uint16_t)(shortest * 2U)) {
+                    uint16_t lim = (uint16_t)((shortest + longest) / 2U);
+                    if (lim < 40U) lim = 40U;
+                    if (lim > 500U) lim = 500U;
+                    cw.limit = lim;
+                }
+                if (cw.code < 64U) cw.code = (uint8_t)(cw.code * 2U + (length > cw.limit ? 1U : 0U));
+                cw.pending = true;
+                cw.spaced = false;
+            }
+        }
+    }
+    if (!cw.down && !key) {
+        uint32_t gap = now_ms - cw.changed;
+        if (cw.pending && gap > cw.limit) {
+            char c = cw.code < 64U ? ui_morse[cw.code] : '*';
+            if (c != '*') ui_txt_add(c);
+            cw.code = 1U;
+            cw.pending = false;
+        }
+        if (!cw.spaced && !cw.pending && gap > ((uint32_t)cw.limit * 5U) / 2U) {
+            ui_txt_add(' ');
+            cw.spaced = true;
+        }
+    }
+}
+
+/* RTTY 45.45 baud, 170 Hz shift, ITA2 */
+static const char ui_baudot_l[32] = {0,'E','\n','A',' ','S','I','U','\r','D','R','J','N','F','C','K',
+    'T','Z','L','W','H','Y','P','Q','O','B','G',0,'M','X','V',0};
+static const char ui_baudot_f[32] = {0,'3','\n','-',' ','\'','8','7','\r',0,'4',0,',','!',':','(',
+    '5','+',')','2','#','6','0','1','9','?','&',0,'.','/','=',0};
+typedef struct {
+    int32_t level, peak, noise, sig;
+    bool mark, figures, receiving;
+    int8_t bit, sum;
+    uint8_t code;
+    uint32_t start3;
+} RttyState;
+static RttyState rtty;
+static void rtty_reset(void)
+{
+    rtty = (RttyState){0};
+    rtty.mark = true;
+}
+static void rtty_char(uint8_t code)
+{
+    if (code == 31U) { rtty.figures = false; return; }
+    if (code == 27U) { rtty.figures = true; return; }
+    char c = rtty.figures ? ui_baudot_f[code] : ui_baudot_l[code];
+    if (code == 4U) rtty.figures = false;
+    if (c) ui_txt_add(c);
+}
+static void rtty_sample(int16_t i, int16_t q, int16_t pi, int16_t pq, uint32_t now_ms, uint32_t dt_ms, bool mirrored)
+{
+    int32_t mag = ui_abs32(i) + ui_abs32(q);
+    rtty.level = (rtty.level * 3 + mag) / 4;
+    if (rtty.level > rtty.peak) rtty.peak = rtty.level;
+    else rtty.peak -= rtty.peak >> 12;
+    bool present = rtty.level > rtty.noise * 4 + 100;
+    if (rtty.level < rtty.noise || !present) rtty.noise += (rtty.level - rtty.noise) / 100;
+    int32_t ii = i >> 2, qq = q >> 2, pii = pi >> 2, pqq = pq >> 2;
+    int32_t cross = qq * pii - ii * pqq;
+    if (mirrored) cross = -cross;
+    rtty.sig += (cross - rtty.sig) / 2;
+    bool high = rtty.sig > 0;
+    bool mark = high;
+    if (dt_ms == 0U || dt_ms > 20U) { rtty.mark = mark; return; }
+    uint32_t t3 = now_ms * 3U;
+    if (!rtty.receiving) {
+        if (present && rtty.mark && !mark) {
+            rtty.receiving = true;
+            rtty.start3 = t3 - (dt_ms * 3U) / 2U;
+            rtty.bit = -1;
+            rtty.sum = 0;
+            rtty.code = 0U;
+        }
+    } else {
+        uint32_t center = rtty.start3 + (uint32_t)(((int)rtty.bit * 2 + 3) * 66) / 2U;
+        const uint32_t half = 16U;
+        if (t3 >= center - half && t3 <= center + half) {
+            rtty.sum = (int8_t)(rtty.sum + (mark ? 1 : -1));
+        } else if (t3 > center + half) {
+            bool value = rtty.sum > 0;
+            if (rtty.bit == -1 && value) rtty.receiving = false;
+            else if (rtty.bit >= 0 && rtty.bit < 5) {
+                if (value) rtty.code = (uint8_t)(rtty.code | (1U << rtty.bit));
+            } else if (rtty.bit == 5) {
+                if (value) rtty_char(rtty.code);
+                rtty.receiving = false;
+            }
+            rtty.bit++;
+            rtty.sum = 0;
+        }
+    }
+    rtty.mark = mark;
+}
+
+/* PSK31 */
+static const uint16_t ui_varicode[95] = {
+    1,511,351,501,475,725,699,383,251,247,367,479,117,53,87,431,183,189,237,255,375,347,363,429,
+    427,439,245,445,493,85,471,687,701,125,235,173,181,119,219,253,341,127,509,381,215,187,221,
+    171,213,477,175,111,109,343,437,349,373,379,685,503,495,507,703,365,735,11,95,47,45,3,61,91,
+    43,13,491,191,27,59,15,7,63,447,21,23,5,55,123,107,223,93,469,695,443,693,727
+};
+typedef struct {
+    int32_t level, peak, noise, ratio;
+    int32_t ph_c, ph_s;
+    int32_t parts[16];
+    int32_t zi, zq, lastI, lastQ;
+    uint32_t origin, lastWindowAt;
+    uint8_t border;
+    bool summing, have_last;
+    uint16_t bits;
+    int32_t qual;
+} PskState;
+static PskState psk;
+static void psk_reset(void)
+{
+    psk = (PskState){0};
+    psk.ph_c = 16384;
+    psk.origin = 0U;
+}
+static void psk_char(uint16_t code)
+{
+    char c = 0;
+    if (code == 0x1DU || code == 0x1FU) c = ' ';
+    for (uint8_t k = 0U; k < 95U && !c; k++) if (ui_varicode[k] == code) c = (char)(' ' + k);
+    if (c && psk.qual > 50) ui_txt_add(c);
+}
+static void psk_symbol(uint32_t now_ms)
+{
+    if (!psk.have_last || (now_ms - psk.lastWindowAt) > 48U) { psk.bits = 0U; return; }
+    int32_t dr = psk.zi * psk.lastI + psk.zq * psk.lastQ;
+    int32_t di = psk.zq * psk.lastI - psk.zi * psk.lastQ;
+    bool bit = dr > 0;
+    int32_t drs = dr >> 8, dis = di >> 8;
+    bool good = drs * drs > dis * dis;
+    psk.qual = (psk.qual * 7 + (good ? 100 : 0)) / 8;
+    psk.bits = (uint16_t)((psk.bits << 1) | (bit ? 1U : 0U));
+    if ((psk.bits & 3U) == 0U) {
+        uint16_t code = (uint16_t)(psk.bits >> 2);
+        if (code) psk_char(code);
+        psk.bits = 0U;
+    } else if (psk.bits > 0x3FFFU) {
+        psk.bits &= 1U;
+    }
+}
+static void psk_sample(int16_t i, int16_t q, int16_t pi, int16_t pq, uint32_t now_ms)
+{
+    int32_t mag = ui_abs32(i) + ui_abs32(q);
+    psk.level = (psk.level * 3 + mag) / 4;
+    if (psk.level > psk.peak) psk.peak = psk.level;
+    else psk.peak -= psk.peak >> 12;
+    bool present = psk.level > psk.noise * 4 + 100;
+    if (psk.level < psk.noise || !present) psk.noise += (psk.level - psk.noise) / 100;
+    int32_t ii = i >> 3, qq = q >> 3, pii = pi >> 3, pqq = pq >> 3;
+    int32_t dot = ii * pii + qq * pqq;
+    if (dot > 1000 || dot < -1000) {
+        int32_t r = ((qq * pii - ii * pqq) * 1000) / dot;
+        psk.ratio += (r - psk.ratio) >> 4;
+        if (psk.ratio > 1000) psk.ratio = 1000;
+        if (psk.ratio < -1000) psk.ratio = -1000;
+    }
+    int32_t step_q = -(psk.ratio * 16384L) / 1000L;
+    int32_t sc = step_q;
+    int32_t cc = 16384 - (step_q * step_q >> 15);
+    int32_t nc = (psk.ph_c * cc - psk.ph_s * sc) >> 14;
+    int32_t ns = (psk.ph_s * cc + psk.ph_c * sc) >> 14;
+    psk.ph_c = nc; psk.ph_s = ns;
+    uint32_t in = (now_ms - psk.origin) % 32U;
+    uint8_t part = (uint8_t)(in / 2U);
+    psk.parts[part] += (mag - psk.parts[part]) >> 4;
+    int32_t rel = ((int32_t)in - ((int32_t)psk.border * 2 + 1) + 64) % 32;
+    if (rel >= 8 && rel < 24) {
+        if (!psk.summing) { psk.summing = true; psk.zi = 0; psk.zq = 0; }
+        int32_t si = i >> 5, sq = q >> 5;
+        int32_t ri = (si * psk.ph_c - sq * psk.ph_s) >> 14;
+        int32_t rq = (si * psk.ph_s + sq * psk.ph_c) >> 14;
+        psk.zi += ri; psk.zq += rq;
+    } else if (psk.summing) {
+        psk.summing = false;
+        psk_symbol(now_ms);
+        psk.lastI = psk.zi; psk.lastQ = psk.zq;
+        psk.lastWindowAt = now_ms;
+        psk.have_last = true;
+        int32_t sum = 0, low = psk.parts[0];
+        uint8_t lowest = 0U;
+        for (uint8_t k = 0U; k < 16U; k++) {
+            sum += psk.parts[k];
+            if (psk.parts[k] < low) { low = psk.parts[k]; lowest = k; }
+        }
+        if (low < (sum / 16) * 85 / 100) psk.border = lowest;
+    }
 }
 
 static void ui_draw_input_freq(void)
@@ -1053,6 +1378,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     }
     ui_draw_rds();
     ui_draw_rt();
+    ui_draw_text();
     ui_draw_scale();
     char st[10];
     char bw[16];
@@ -2307,13 +2633,52 @@ static void cmd_ui(void)
                 ui_draw_batt_partial(batt_mv);
             }
         }
+        uint8_t tmode = ui_txt_mode_now();
+        if (tmode != ui_txt_last_mode || g_radio.freq != ui_txt_freq) {
+            ui_txt_last_mode = tmode;
+            ui_txt_freq = g_radio.freq;
+            ui_txt_mode = tmode;
+            ui_txt_reset();
+            cw_reset();
+            rtty_reset();
+            psk_reset();
+            ui_txt_step_ms = 0U;
+            ui_txt_have_prev = false;
+            changed = true;
+        }
+        if (ui_txt_mode != 0U && ui_backlight_on) {
+            if (t_ms - ui_txt_step_ms >= 500U) {
+                ui_txt_step_ms = t_ms;
+                (void)tef6686_set_tone_step(ui_txt_mode == 1U ? 700U : 1000U);
+            }
+            int16_t ti = 0, tq = 0;
+            if (tef6686_read_tone(&ti, &tq)) {
+                uint32_t dt = t_ms - ui_txt_sample_ms;
+                if (ui_txt_have_prev) {
+                    bool mir = (g_radio.freq * 10U) >= 2300000U;
+                    if (ui_txt_mode == 1U) cw_sample(ti, tq, t_ms);
+                    else if (ui_txt_mode == 2U) rtty_sample(ti, tq, ui_txt_prev_i, ui_txt_prev_q, t_ms, dt, mir);
+                    else psk_sample(ti, tq, ui_txt_prev_i, ui_txt_prev_q, t_ms);
+                }
+                ui_txt_prev_i = ti;
+                ui_txt_prev_q = tq;
+                ui_txt_have_prev = true;
+                ui_txt_sample_ms = t_ms;
+            }
+            if (ui_txt_dirty) {
+                ui_txt_dirty = false;
+                ui_draw_text_partial();
+            }
+        } else {
+            ui_txt_have_prev = false;
+        }
         if (t_ms - rds_ms >= 100U) {
             rds_ms = t_ms;
-            if (ui_backlight_on && ui_rds_poll()) changed = true;
+            if (ui_backlight_on && ui_txt_mode == 0U && ui_rds_poll()) changed = true;
         }
         if (t_ms - rt_ms >= 300U) {
             rt_ms = t_ms;
-            if (ui_backlight_on && ui_rds_rt_have && ui_rds_rt_len > 30U && ui_fm_mode() &&
+            if (ui_backlight_on && ui_txt_mode == 0U && ui_rds_rt_have && ui_rds_rt_len > 30U && ui_fm_mode() &&
                 ui_rds_freq == g_radio.freq) {
                 uint8_t total = (uint8_t)(ui_rds_rt_len + 4U);
                 ui_rds_rt_off = (uint8_t)((ui_rds_rt_off + 1U) % total);

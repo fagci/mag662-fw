@@ -45,6 +45,8 @@ bool tef6686_set_am_filter(uint16_t width_01khz);
 bool tef6686_get_quality(uint16_t q[7]);
 bool tef6686_get_quality_am(uint16_t q[7]);
 bool tef6686_get_rds(uint16_t r[6]);
+bool tef6686_set_tone_step(uint16_t hz);
+bool tef6686_read_tone(int16_t *re, int16_t *im);
 #if ENABLE_MPX_SPECTRUM
 bool tef6686_read_memory(uint16_t addr, uint16_t *val);
 bool tef6686_mpx_start(void);
