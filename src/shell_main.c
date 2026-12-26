@@ -343,6 +343,7 @@ static void ui_apply_settings(void)
 {
     tef6686_set_cw_pitch((uint16_t)(400U + (uint16_t)(g_radio.cw_pitch_idx % 7U) * 100U));
     tef6686_set_rtty_shift(g_radio.rtty_mode == 1U ? 450U : 170U);
+    tef6686_set_sam_side(g_radio.sam_side);
     uint16_t us = (g_radio.deemp_idx == 0U) ? 500U : (g_radio.deemp_idx == 1U) ? 750U : 0U;
     (void)tef6686_set_deemphasis(us);
     (void)tef6686_set_softmute(g_radio.softmute_on);
@@ -385,6 +386,38 @@ static uint32_t ui_step10(void)
     }
     if (s == 0U) s = 1U;
     return s;
+}
+
+static bool ui_air833_active(void)
+{
+    if (!g_radio.air833 || g_radio.step_fine) return false;
+    BandMode m = ui_scan_mode();
+    return m == BAND_MODE_AIR || m == BAND_MODE_NFM;
+}
+
+static uint32_t ui_air833_next(uint32_t f, int32_t dir, uint32_t min10, uint32_t max10)
+{
+    uint32_t base = (f / 2500U) * 2500U;
+    uint32_t off = f - base;
+    uint8_t sub = (off < 420U) ? 0U : (off < 1250U) ? 1U : 2U;
+    int32_t nf;
+    if (dir > 0) {
+        if (sub == 0U) nf = (int32_t)base + 833;
+        else if (sub == 1U) nf = (int32_t)base + 1667;
+        else nf = (int32_t)base + 2500;
+    } else {
+        if (sub == 2U) nf = (int32_t)base + 833;
+        else if (sub == 1U) nf = (int32_t)base;
+        else nf = (int32_t)base - 2500 + 1667;
+    }
+    if (nf < (int32_t)min10) {
+        uint32_t b = (max10 / 2500U) * 2500U;
+        uint32_t o = max10 - b;
+        nf = (int32_t)b + ((o >= 1667U) ? 1667 : (o >= 833U) ? 833 : 0);
+    } else if (nf > (int32_t)max10) {
+        nf = (int32_t)min10;
+    }
+    return (uint32_t)nf;
 }
 static void ui_u32_str(uint32_t v, char *out)
 {
@@ -1314,6 +1347,33 @@ static void psk_sample(int16_t i, int16_t q, int16_t pi, int16_t pq, uint32_t no
     }
 }
 
+static uint8_t ui_db_approx(int32_t num, int32_t den)
+{
+    if (den < 1) den = 1;
+    if (num <= den) return 0U;
+    uint32_t r = (uint32_t)(num / den);
+    uint8_t lg = 0U;
+    while (r > 1U) { r >>= 1; lg++; }
+    return (uint8_t)(lg * 6U);
+}
+
+static void ui_draw_txt_details(void)
+{
+    if (ui_txt_mode == 0U) return;
+    if (ui_txt_mode == 1U) {
+        uint8_t wpm = (uint8_t)((2400U + (uint16_t)cw.limit / 2U) / cw.limit);
+        uint8_t db = ui_db_approx(cw.peak, cw.noise);
+        PrintSmallEx(64, 6, POS_C, C_FILL, "%uWPM %udB", (unsigned)wpm, (unsigned)db);
+    } else if (ui_txt_mode == 2U) {
+        static const char *const modes[3] = { "45/170", "50/450", "75/170" };
+        uint8_t db = ui_db_approx(rtty.peak, rtty.noise);
+        PrintSmallEx(64, 6, POS_C, C_FILL, "%s %udB", modes[g_radio.rtty_mode > 2U ? 0U : g_radio.rtty_mode], (unsigned)db);
+    } else {
+        uint8_t db = ui_db_approx(psk.peak, psk.noise);
+        PrintSmallEx(64, 6, POS_C, C_FILL, "PSK31 %udB", (unsigned)db);
+    }
+}
+
 static void ui_draw_input_freq(void)
 {
     char str[10];
@@ -1355,6 +1415,7 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     else if (ui_scanning) PrintSmallEx(64, 6, POS_C, C_FILL, "SCAN");
     else if (g_radio.muted) PrintSmallEx(64, 6, POS_C, C_FILL, "MUTE");
     else if (ui_squelch_closed) PrintSmallEx(64, 6, POS_C, C_FILL, "SQL");
+    else ui_draw_txt_details();
     if (ui_stereo) PrintSmallEx(128, 13, POS_R, C_FILL, "S V%d", (int)g_radio.volume);
     else PrintSmallEx(128, 13, POS_R, C_FILL, "V%d", (int)g_radio.volume);
     ui_draw_battery(batt_mv);
@@ -2119,6 +2180,28 @@ static void ui_cwnarrow_adj(int8_t dir)
     g_radio.cw_narrow = !g_radio.cw_narrow;
     state_mark_global(ui_now_ms);
 }
+static void ui_samside_get(char *buf)
+{
+    static const char *const names[3] = { "Both", "Upper", "Lower" };
+    const char *s2 = names[g_radio.sam_side > 2U ? 0U : g_radio.sam_side];
+    uint8_t n = 0U; while (s2[n]) { buf[n] = s2[n]; n++; } buf[n] = '\0';
+}
+static void ui_samside_adj(int8_t dir)
+{
+    uint8_t v = g_radio.sam_side;
+    if (v > 2U) v = 0U;
+    v = (dir > 0) ? (uint8_t)((v + 1U) % 3U) : (uint8_t)((v + 2U) % 3U);
+    g_radio.sam_side = v;
+    (void)ui_apply_all();
+    state_mark_global(ui_now_ms);
+}
+static void ui_air833_get(char *buf) { ui_bool_get(buf, g_radio.air833); }
+static void ui_air833_adj(int8_t dir)
+{
+    (void)dir;
+    g_radio.air833 = !g_radio.air833;
+    state_mark_global(ui_now_ms);
+}
 static void ui_contrast_get(char *buf)
 {
     if (g_radio.contrast >= 10U) { buf[0] = (char)('0' + g_radio.contrast / 10U); buf[1] = (char)('0' + g_radio.contrast % 10U); buf[2] = '\0'; }
@@ -2152,6 +2235,8 @@ static const UiMenuItem UI_MENU[] = {
     { "CW pitch", ui_cwpitch_get, ui_cwpitch_adj },
     { "RTTY mode", ui_rttymode_get, ui_rttymode_adj },
     { "CW filt", ui_cwnarrow_get, ui_cwnarrow_adj },
+    { "SAM side", ui_samside_get, ui_samside_adj },
+    { "AIR 8.33", ui_air833_get, ui_air833_adj },
     { "Contrast", ui_contrast_get, ui_contrast_adj },
     { "Bright", ui_bright_get, ui_bright_adj },
     { "Backlight", ui_bl_get, ui_bl_adj },
@@ -2610,9 +2695,14 @@ static void cmd_ui(void)
                     }
                 } else {
                     uint32_t step = ui_step10();
-                    int32_t f = (int32_t)g_radio.freq + dir * (int32_t)step;
-                    if (f < (int32_t)min10) f = (int32_t)max10;
-                    else if (f > (int32_t)max10) f = (int32_t)min10;
+                    int32_t f;
+                    if (ui_air833_active()) {
+                        f = (int32_t)ui_air833_next(g_radio.freq, dir, min10, max10);
+                    } else {
+                        f = (int32_t)g_radio.freq + dir * (int32_t)step;
+                        if (f < (int32_t)min10) f = (int32_t)max10;
+                        else if (f > (int32_t)max10) f = (int32_t)min10;
+                    }
                     if ((uint32_t)f != g_radio.freq) {
                         g_radio.freq = (uint32_t)f;
                         if (g_radio.free_mode) {

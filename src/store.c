@@ -81,6 +81,8 @@ static uint32_t pack_extra(void)
     v |= ((uint32_t)(g_radio.rtty_mode & 3U)) << 18;
     if (g_radio.cw_narrow) v |= (1UL << 20);
     v |= ((uint32_t)(g_radio.ssb_bw_idx & 3U)) << 21;
+    v |= ((uint32_t)(g_radio.sam_side & 3U)) << 23;
+    if (g_radio.air833) v |= (1UL << 25);
     return v;
 }
 
@@ -117,6 +119,8 @@ void state_init(void)
     g_radio.rtty_mode = 0U;
     g_radio.cw_narrow = false;
     g_radio.ssb_bw_idx = 0U;
+    g_radio.sam_side = 0U;
+    g_radio.air833 = false;
     g_radio.digit_idx = 2U;
     g_radio.scan_thr = 3U;
     g_radio.nb_am = 0U;
@@ -170,6 +174,9 @@ void state_init(void)
         if (g_radio.rtty_mode > 2U) g_radio.rtty_mode = 0U;
         g_radio.cw_narrow = ((ex >> 20) & 1U) != 0U;
         g_radio.ssb_bw_idx = (uint8_t)((ex >> 21) & 3U);
+        g_radio.sam_side = (uint8_t)((ex >> 23) & 3U);
+        if (g_radio.sam_side > 2U) g_radio.sam_side = 0U;
+        g_radio.air833 = ((ex >> 25) & 1U) != 0U;
         if (g_radio.free_mod >= 10U) g_radio.free_mod = 0U;
         if (g_radio.free_step >= 12U) g_radio.free_step = 3U;
         uint32_t ff = eeprom_read32(STORE_OFF_FREE_FREQ);

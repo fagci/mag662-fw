@@ -28,6 +28,8 @@ typedef struct {
     uint8_t rtty_mode;
     bool cw_narrow;
     uint8_t ssb_bw_idx;
+    uint8_t sam_side;
+    bool air833;
     uint8_t digit_idx;
     uint8_t scan_thr;
     uint8_t nb_am;

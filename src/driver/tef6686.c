@@ -236,6 +236,7 @@ static bool s_patch_ssb;
 static bool s_patch_known;
 static uint16_t s_cw_pitch = 700U;
 static uint16_t s_rtty_shift = 170U;
+static uint8_t s_sam_side = 0U;
 
 bool tef6686_write_memory(uint16_t addr, uint16_t val)
 {
@@ -569,7 +570,8 @@ bool tef6686_tune_am_sam(uint32_t freq10)
         s_sam = true;
     }
     int32_t station_hz = (int32_t)(freq10 * 10U);
-    int32_t tuned = (station_hz - 500 + 500) / 1000 * 1000;
+    int32_t side = (s_sam_side == 1U) ? 1300 : (s_sam_side == 2U) ? -1300 : 0;
+    int32_t tuned = (station_hz + side) / 1000 * 1000;
     int32_t shift_hz = tuned + 500 - station_hz;
     int32_t shift = shift_hz * 65536 / 40612;
     if (tuned >= 2300000) shift = -shift;
@@ -668,6 +670,7 @@ bool tef6686_get_rds(uint16_t r[6])
 
 void tef6686_set_cw_pitch(uint16_t hz) { s_cw_pitch = hz; }
 void tef6686_set_rtty_shift(uint16_t shift) { s_rtty_shift = shift; }
+void tef6686_set_sam_side(uint8_t side) { s_sam_side = side; }
 
 bool tef6686_set_tone_step(uint16_t hz, bool narrow)
 {

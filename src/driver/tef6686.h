@@ -48,6 +48,7 @@ bool tef6686_get_rds(uint16_t r[6]);
 bool tef6686_set_tone_step(uint16_t hz, bool narrow);
 void tef6686_set_cw_pitch(uint16_t hz);
 void tef6686_set_rtty_shift(uint16_t shift);
+void tef6686_set_sam_side(uint8_t side);
 bool tef6686_read_tone(int16_t *re, int16_t *im);
 bool tef6686_sam_follow(void);
 #if ENABLE_MPX_SPECTRUM
