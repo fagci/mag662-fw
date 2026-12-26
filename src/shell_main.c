@@ -1468,10 +1468,10 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
     uint32_t origin = g_radio.freq;
     uint32_t f = origin;
     uint32_t span = (max10 - min10) / step + 1U;
-    uint32_t settle = 50U;
-    if (smode == BAND_MODE_FM) settle = 80U;
-    else if (smode == BAND_MODE_AIR || smode == BAND_MODE_NFM) settle = 40U;
-    else if (smode == BAND_MODE_LSB || smode == BAND_MODE_USB) settle = 30U;
+    uint32_t settle = 30U;
+    if (smode == BAND_MODE_FM) settle = 50U;
+    else if (smode == BAND_MODE_AIR || smode == BAND_MODE_NFM) settle = 30U;
+    else if (smode == BAND_MODE_LSB || smode == BAND_MODE_USB) settle = 20U;
     ui_scanning = true;
     ui_found_scope = ui_scan_scope_now();
     ui_found_count = 0U;
@@ -1511,7 +1511,7 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
                 last_found = f;
                 ui_found_add(f);
                 ui_draw(*level, batt_mv);
-                for (uint32_t w = 0U; w < 3000U; w++) {
+                for (uint32_t w = 0U; w < 1000U; w++) {
                     wait_ms_1();
                     (*t_ms)++;
                     ui_now_ms = *t_ms;
