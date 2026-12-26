@@ -209,6 +209,18 @@ static bool ui_fm_mode(void)
     if (g_radio.free_mode) return ui_free_mod() == FREE_MOD_FM;
     return band_at(g_radio.band)->mode == BAND_MODE_FM;
 }
+static bool ui_ssb_mode(void)
+{
+    if (g_radio.free_mode) {
+        uint8_t m = ui_free_mod();
+        return m == FREE_MOD_LSB || m == FREE_MOD_USB || m == FREE_MOD_SAM ||
+               m == FREE_MOD_CW || m == FREE_MOD_RTTY || m == FREE_MOD_PSK;
+    }
+    const Band *b = band_at(g_radio.band);
+    if (b->mode == BAND_MODE_LSB || b->mode == BAND_MODE_USB) return true;
+    if (b->mode == BAND_MODE_AM && g_radio.sam) return true;
+    return false;
+}
 static BandMode ui_scan_mode(void)
 {
     if (g_radio.free_mode) {
@@ -248,17 +260,31 @@ static const UiAmBw AM_BW[] = {
 };
 #define AM_BW_COUNT ((uint8_t)(sizeof(AM_BW) / sizeof(AM_BW[0])))
 
+static const char *const SSB_BW_LABELS[4] = { "3k", "1.5k", "2.1k", "2.7k" };
 static uint8_t ui_bw_count(void)
 {
+    if (ui_ssb_mode()) return 4U;
     return ui_fm_mode() ? FM_BW_COUNT : AM_BW_COUNT;
 }
 static void ui_bw_clamp(void)
 {
+    if (ui_ssb_mode()) {
+        if (g_radio.ssb_bw_idx > 3U) g_radio.ssb_bw_idx = 0U;
+        return;
+    }
     uint8_t n = ui_bw_count();
     if (g_radio.bw_idx >= n) g_radio.bw_idx = (uint8_t)(n - 1U);
 }
 static void ui_apply_bandwidth(void)
 {
+    if (ui_ssb_mode()) {
+        (void)tef6686_set_am_filter(30U);
+        static const uint16_t lim[4] = { 7000U, 1350U, 1650U, 2200U };
+        uint8_t idx = g_radio.ssb_bw_idx & 3U;
+        (void)tef6686_set_highcut_min_am(idx != 0U, lim[idx]);
+        return;
+    }
+    (void)tef6686_set_highcut_min_am(false, 7000U);
     if (ui_fm_mode()) {
         uint8_t i = (g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U;
         if (FM_BW[i].own) (void)tef6686_set_fm_own_filter(FM_BW[i].bw);
@@ -718,7 +744,9 @@ static uint16_t ui_auto_bw_khz;
 static void ui_bw_text(char *out)
 {
     const char *lbl;
-    if (ui_fm_mode()) {
+    if (ui_ssb_mode()) {
+        lbl = SSB_BW_LABELS[g_radio.ssb_bw_idx & 3U];
+    } else if (ui_fm_mode()) {
         uint8_t i = (g_radio.bw_idx < FM_BW_COUNT) ? g_radio.bw_idx : 0U;
         if (FM_BW[i].mode == 1U) {
             uint8_t n = 0U;
@@ -2631,20 +2659,18 @@ static void cmd_ui(void)
                         (void)ui_do_scan(1, &t_ms, &level, batt_mv);
                         v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
-#if ENABLE_MPX_SPECTRUM
-                    } else if (i == 4U) { /* PB4 long: MPX spectrum on FM */
-                        if (band_at(g_radio.band)->mode == BAND_MODE_FM) {
-                            ui_do_spectrum(&t_ms, &level, batt_mv);
-                            v = ui_read(buttons[i].port, buttons[i].pin);
-                            changed = true;
-                        }
-#else
-                    } else if (i == 4U) { /* PB4 long: tune menu (Band/Free, Mod, Step) */
+                    } else if (i == 4U) { /* PB4 long: tune menu */
                         ui_do_tune_menu(&t_ms, &level, batt_mv);
                         v = ui_read(buttons[i].port, buttons[i].pin);
                         changed = true;
+                    } else if (i == 5U) { /* PB5 long: spectrum on FM / free mod / SAM / SSB alt */
+#if ENABLE_MPX_SPECTRUM
+                        if (!g_radio.free_mode && band_at(g_radio.band)->mode == BAND_MODE_FM) {
+                            ui_do_spectrum(&t_ms, &level, batt_mv);
+                            v = ui_read(buttons[i].port, buttons[i].pin);
+                            changed = true;
+                        } else
 #endif
-                    } else if (i == 5U) { /* PB5 long: free mod cycle / SAM / SSB alt */
                         if (g_radio.free_mode) {
                             ui_cycle_free_mod(1, t_ms);
                             changed = true;
@@ -2705,7 +2731,11 @@ static void cmd_ui(void)
                         break;
                     case 4U: { /* PB4 BW */
                         uint8_t n = ui_bw_count();
-                        g_radio.bw_idx = (uint8_t)((g_radio.bw_idx + 1U) % n);
+                        if (ui_ssb_mode()) {
+                            g_radio.ssb_bw_idx = (uint8_t)((g_radio.ssb_bw_idx + 1U) % n);
+                        } else {
+                            g_radio.bw_idx = (uint8_t)((g_radio.bw_idx + 1U) % n);
+                        }
                         ui_apply_bandwidth();
                         state_mark_global(t_ms);
                         changed = true;
@@ -2904,29 +2934,6 @@ static uint16_t adc_read_ch(uint8_t ch)
 }
 
 
-#if ENABLE_MPX_SPECTRUM
-static void cmd_mpx(void)
-{
-    tef6686_bus_init();
-    bool s = tef6686_mpx_start();
-    int8_t *samples = mpx_samples;
-    bool r = false;
-    if (s) r = tef6686_mpx_read(samples);
-    uint16_t left = 0U, speed = 0U;
-    (void)tef6686_read_memory(0x1ECCU, &left);
-    (void)tef6686_read_memory(0x0BF8U, &speed);
-    uart_puts("MPX start="); uart_u8(s ? 1U : 0U);
-    uart_puts(" read="); uart_u8(r ? 1U : 0U);
-    uart_puts(" left="); uart_u16(left);
-    uart_puts(" speed="); uart_u16(speed);
-    if (r) {
-        uart_puts(" s=");
-        for (uint16_t i = 0U; i < 512U; i++) uart_hex8((uint8_t)samples[i]);
-    }
-    uart_puts("\r\n");
-    (void)tef6686_mpx_stop();
-}
-#endif
 
 /* ---------------- Shell ---------------- */
 int main(void)
@@ -2940,9 +2947,6 @@ int main(void)
         uart_puts("> ");
         uart_gets(line, sizeof(line));
         if (str_eq(line, "ui")) cmd_ui();
-#if ENABLE_MPX_SPECTRUM
-        else if (str_eq(line, "mpx")) cmd_mpx();
-#endif
         else if (str_eq(line, "boot")) { uart_puts("jump bootloader\r\n"); bootloader_jump(); }
         else if (line[0] == '\0') { /* ignore */ }
         else uart_puts("ERR unknown\r\n");

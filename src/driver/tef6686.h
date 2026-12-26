@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 #ifndef ENABLE_MPX_SPECTRUM
-#define ENABLE_MPX_SPECTRUM 0
+#define ENABLE_MPX_SPECTRUM 1
 #endif
 
 /* TEF6686 7-bit I2C address */
@@ -65,6 +65,7 @@ bool tef6686_set_noise_blanker(uint8_t level);
 bool tef6686_set_softmute_am(bool on);
 bool tef6686_set_noise_blanker_am(uint8_t level);
 bool tef6686_set_highcut_am(bool on, uint16_t hz);
+bool tef6686_set_highcut_min_am(bool on, uint16_t hz);
 bool tef6686_set_am_cochannel(uint8_t idx);
 bool tef6686_set_stereo_thr(uint8_t idx);
 bool tef6686_set_fmsi(bool on);

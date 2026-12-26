@@ -842,6 +842,12 @@ bool tef6686_set_highcut_am(bool on, uint16_t hz)
     return tef6686_set_cmd(TEF_MOD_AM, 55U, p, 2U);
 }
 
+bool tef6686_set_highcut_min_am(bool on, uint16_t hz)
+{
+    uint16_t p[2] = { on ? 1U : 0U, hz };
+    return tef6686_set_cmd(TEF_MOD_AM, 56U, p, 2U);
+}
+
 bool tef6686_set_am_cochannel(uint8_t idx)
 {
     if (idx == 0U) {
