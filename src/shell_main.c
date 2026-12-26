@@ -1387,12 +1387,12 @@ static void ui_draw(int16_t level, uint16_t batt_mv)
     if (g_radio.free_input) {
         PrintSmallEx(12, 60, POS_C, C_FILL, "< DGT");
         PrintSmallEx(40, 60, POS_C, C_FILL, "DGT >");
-        PrintSmallEx(70, 60, POS_C, C_FILL, "BW %s", bw);
+        PrintSmallEx(80, 60, POS_C, C_FILL, "BW %s", bw);
         PrintSmallEx(106, 60, POS_C, C_FILL, "DIRECT");
     } else {
         PrintSmallEx(12, 60, POS_C, C_FILL, "< BND");
-        PrintSmallEx(40, 60, POS_C, C_FILL, "BND >");
-        PrintSmallEx(70, 60, POS_C, C_FILL, "BW %s", bw);
+        PrintSmallEx(45, 60, POS_C, C_FILL, "BND >");
+        PrintSmallEx(80, 60, POS_C, C_FILL, "BW %s", bw);
         PrintSmallEx(128, 60, POS_R, C_FILL, "STP %s", st);
     }
     ST7565_Blit();
