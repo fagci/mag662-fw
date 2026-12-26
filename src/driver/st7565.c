@@ -322,9 +322,21 @@ void ST7565_SetContrast(uint8_t contrast) {
   CS_Release();
 }
 
+static uint8_t bl_level = 5U;
+static bool bl_on;
+
+void ST7565_SetBacklightLevel(uint8_t level)
+{
+    if (level < 1U) level = 1U;
+    if (level > 10U) level = 10U;
+    bl_level = level;
+    if (bl_on) TIM2->CCR4 = (uint16_t)(((BL_PWM_ARR + 1U) * bl_level) / 10U);
+}
+
 void ST7565_SetBacklight(bool on)
 {
-    TIM2->CCR4 = on ? BL_PWM_ON : 0U;
+    bl_on = on;
+    TIM2->CCR4 = on ? (uint16_t)(((BL_PWM_ARR + 1U) * bl_level) / 10U) : 0U;
 }
 
 void ST7565_SetDisplayOn(bool on)

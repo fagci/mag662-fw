@@ -966,6 +966,12 @@ static bool ui_rds_poll(void)
     return changed;
 }
 
+static const char *const ui_pty_names[32] = {
+    "None","News","Affairs","Info","Sport","Educ","Drama","Culture",
+    "Science","Varied","Pop","Rock","Easy","Light","Classic","Other",
+    "Weather","Finance","Children","Social","Religion","PhoneIn","Travel","Leisure",
+    "Jazz","Country","Nation","Oldies","Folk","Docum","Test","Alarm"
+};
 static void ui_draw_rds(void)
 {
     if (ui_txt_mode != 0U || !ui_fm_mode() || ui_rds_freq != g_radio.freq) return;
@@ -975,11 +981,11 @@ static void ui_draw_rds(void)
     }
     if (!g_radio.free_input) {
         if (ui_rds_pi_valid && ui_rds_pty_valid)
-            PrintSmallEx(64, 33, POS_C, C_FILL, "PI %04X PTY %u", (unsigned)ui_rds_pi, (unsigned)ui_rds_pty);
+            PrintSmallEx(64, 33, POS_C, C_FILL, "PI %04X PTY %s", (unsigned)ui_rds_pi, ui_pty_names[ui_rds_pty & 31U]);
         else if (ui_rds_pi_valid)
             PrintSmallEx(64, 33, POS_C, C_FILL, "PI %04X", (unsigned)ui_rds_pi);
         else if (ui_rds_pty_valid)
-            PrintSmallEx(64, 33, POS_C, C_FILL, "PTY %u", (unsigned)ui_rds_pty);
+            PrintSmallEx(64, 33, POS_C, C_FILL, "PTY %s", ui_pty_names[ui_rds_pty & 31U]);
     }
 }
 
@@ -2075,6 +2081,27 @@ static void ui_bl_adj(int8_t dir)
     ui_idle_ms = ui_now_ms;
     state_mark_global(ui_now_ms);
 }
+static void ui_bright_get(char *buf)
+{
+    uint8_t v = g_radio.brightness;
+    if (v < 1U || v > 10U) v = 5U;
+    uint8_t n = 0U;
+    if (v >= 10U) buf[n++] = '1';
+    buf[n++] = (char)('0' + (v % 10U));
+    buf[n++] = '0';
+    buf[n++] = '%';
+    buf[n] = '\0';
+}
+static void ui_bright_adj(int8_t dir)
+{
+    uint8_t v = g_radio.brightness;
+    if (v < 1U || v > 10U) v = 5U;
+    if (dir > 0) v = (uint8_t)((v % 10U) + 1U);
+    else v = (v == 1U) ? 10U : (uint8_t)(v - 1U);
+    g_radio.brightness = v;
+    ST7565_SetBacklightLevel(v);
+    state_mark_global(ui_now_ms);
+}
 static void ui_contrast_get(char *buf)
 {
     if (g_radio.contrast >= 10U) { buf[0] = (char)('0' + g_radio.contrast / 10U); buf[1] = (char)('0' + g_radio.contrast % 10U); buf[2] = '\0'; }
@@ -2106,6 +2133,7 @@ static const UiMenuItem UI_MENU[] = {
     { "Highcut", ui_hc_get, ui_hc_adj },
     { "Mono/Stereo", ui_mono_get, ui_mono_adj },
     { "Contrast", ui_contrast_get, ui_contrast_adj },
+    { "Bright", ui_bright_get, ui_bright_adj },
     { "Backlight", ui_bl_get, ui_bl_adj },
 };
 #define UI_MENU_COUNT ((uint8_t)(sizeof(UI_MENU) / sizeof(UI_MENU[0])))
@@ -2410,6 +2438,7 @@ static void cmd_ui(void)
     adc_pin_analog(GPIOA, 0U);
     state_init();
     ST7565_SetContrast(g_radio.contrast);
+    ST7565_SetBacklightLevel(g_radio.brightness);
     tef6686_bus_init();
     if (tef6686_get_state() < 2) (void)tef6686_full_init();
     ui_apply_mute();

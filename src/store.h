@@ -23,6 +23,7 @@ typedef struct {
     uint8_t highcut_idx;
     bool mono;
     uint8_t bl_timeout_idx;
+    uint8_t brightness;
     uint8_t digit_idx;
     uint8_t scan_thr;
     uint8_t nb_am;
