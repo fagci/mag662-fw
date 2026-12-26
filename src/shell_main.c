@@ -1452,6 +1452,7 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
     bool armed = false;
     bool abort = false;
     bool found = false;
+    uint32_t last_found = origin;
     for (uint32_t n = 0U; n < span; n++) {
         int32_t nf = (int32_t)f + (int32_t)dir * (int32_t)step;
         if (nf > (int32_t)max10) nf = (int32_t)min10;
@@ -1478,11 +1479,30 @@ static bool ui_do_scan(int8_t dir, uint32_t *t_ms, int16_t *level, uint16_t batt
         if (ok) {
             *level = (int16_t)q[1];
             if (smode == BAND_MODE_FM) ui_auto_bw_khz = (uint16_t)((q[5] + 5U) / 10U);
-            if (ui_scan_is_station(q, (uint8_t)smode)) { found = true; break; }
+            if (ui_scan_is_station(q, (uint8_t)smode)) {
+                found = true;
+                last_found = f;
+                ui_draw(*level, batt_mv);
+                for (uint32_t w = 0U; w < 3000U; w++) {
+                    wait_ms_1();
+                    (*t_ms)++;
+                    ui_now_ms = *t_ms;
+                    ui_idle_ms = *t_ms;
+                    if ((USART1->ISR & USART_ISR_RXNE) != 0U) { abort = true; break; }
+                    bool any_low = false;
+                    for (uint8_t i = 0U; i < 6U; i++) {
+                        if (ui_read(buttons[i].port, buttons[i].pin) == 0U) any_low = true;
+                    }
+                    if (!armed) { if (!any_low) armed = true; }
+                    else if (any_low) { abort = true; break; }
+                }
+                if (abort) break;
+            }
         }
         ui_draw(*level, batt_mv);
     }
     ui_scanning = false;
+    if (!abort && found) f = last_found;
     if (found || abort) {
         g_radio.freq = f;
         if (g_radio.free_mode) {
