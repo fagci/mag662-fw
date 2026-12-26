@@ -1,7 +1,5 @@
 #include "driver/tef6686.h"
-#include "driver/tef6686_dsp_normal.h"
-#include "driver/tef6686_dsp_ssb.h"
-#include "driver/tef6686_dsp_air.h"
+#include "driver/tef6686_patch102.h"
 #include "driver/tef6686_initvals.h"
 #include "driver/tef6686_filters.h"
 #include "stm32l0xx.h"
@@ -160,30 +158,72 @@ int16_t tef6686_get_state(void)
     return (int16_t)st;
 }
 
-static bool tef6686_load_chunks(const uint8_t *data, uint16_t len)
-{
-    uint16_t pos = 0U;
-    while (pos < len) {
-        uint8_t chunk_len = data[pos++];
-        if (chunk_len == 0U) break;
-        if ((uint32_t)pos + chunk_len > len) return false;
-        if (chunk_len == 2U && data[pos] == 0xFFU) {
-            uint8_t delay = data[pos + 1U];
-            pos += 2U;
-            tef_delay_ms(delay);
-        } else {
-            if (!i2c1_write(TEF6686_I2C_ADDR, &data[pos], chunk_len)) return false;
-            if (chunk_len > 0U && data[pos] == 0x1CU) tef_delay_ms(50U);
-            else tef_delay_ms(2U);
-            pos = (uint16_t)(pos + chunk_len);
-        }
-    }
-    return true;
-}
-
 #define TEF_VARIANT_NORMAL 0U
 #define TEF_VARIANT_SSB    1U
 #define TEF_VARIANT_AIR    2U
+static bool tef_patch_cmd(uint8_t a, uint8_t b, uint8_t c, uint32_t delay_ms)
+{
+    uint8_t cmd[3] = { a, b, c };
+    if (!i2c1_write(TEF6686_I2C_ADDR, cmd, 3U)) return false;
+    tef_delay_ms(delay_ms);
+    return true;
+}
+
+static bool tef6686_load_patch_variant(uint8_t variant)
+{
+    const TefPatchWord *pd = 0;
+    uint8_t pn = 0U;
+    const TefLutWord *ld = 0;
+    uint8_t ln = 0U;
+    if (variant == TEF_VARIANT_SSB) {
+        pd = tef_patch_delta_ssb; pn = TEF_PATCH_SSB_N;
+        ld = tef_lut_delta_ssb; ln = TEF_LUT_SSB_N;
+    } else if (variant == TEF_VARIANT_AIR) {
+        pd = tef_patch_delta_air; pn = TEF_PATCH_AIR_N;
+        ld = tef_lut_delta_air; ln = TEF_LUT_AIR_N;
+    }
+    if (!tef_patch_cmd(0x1CU, 0x00U, 0x00U, 50U)) return false;
+    if (!tef_patch_cmd(0x1CU, 0x00U, 0x74U, 50U)) return false;
+    for (uint16_t off = 0U; off < TEF_PATCH_LEN; off = (uint16_t)(off + 24U)) {
+        uint8_t len = (uint8_t)((TEF_PATCH_LEN - off >= 24U) ? 24U : (TEF_PATCH_LEN - off));
+        uint8_t buf[25];
+        buf[0] = 0x1BU;
+        for (uint8_t i = 0U; i < len; i++) buf[1U + i] = tef_patch_base[off + i];
+        for (uint8_t e = 0U; e < pn; e++) {
+            uint16_t bo = (uint16_t)(pd[e].idx * 6U);
+            if (bo + 6U <= off || bo >= (uint16_t)(off + len)) continue;
+            for (uint8_t k = 0U; k < 6U; k++) {
+                uint16_t pos = (uint16_t)(bo + k);
+                if (pos >= off && pos < (uint16_t)(off + len)) buf[1U + (pos - off)] = pd[e].b[k];
+            }
+        }
+        if (!i2c1_write(TEF6686_I2C_ADDR, buf, (uint8_t)(1U + len))) return false;
+        tef_delay_ms(2U);
+    }
+    if (!tef_patch_cmd(0x1CU, 0x00U, 0x00U, 50U)) return false;
+    if (!tef_patch_cmd(0x1CU, 0x00U, 0x75U, 50U)) return false;
+    for (uint16_t off = 0U; off < TEF_LUT_LEN; off = (uint16_t)(off + 24U)) {
+        uint8_t len = (uint8_t)((TEF_LUT_LEN - off >= 24U) ? 24U : (TEF_LUT_LEN - off));
+        uint8_t buf[25];
+        buf[0] = 0x1BU;
+        for (uint8_t i = 0U; i < len; i++) buf[1U + i] = tef_patch_base[TEF_PATCH_LEN + off + i];
+        for (uint8_t e = 0U; e < ln; e++) {
+            uint16_t bo = (uint16_t)(ld[e].idx * 2U);
+            if (bo + 2U <= off || bo >= (uint16_t)(off + len)) continue;
+            for (uint8_t k = 0U; k < 2U; k++) {
+                uint16_t pos = (uint16_t)(bo + k);
+                if (pos >= off && pos < (uint16_t)(off + len)) buf[1U + (pos - off)] = ld[e].b[k];
+            }
+        }
+        if (!i2c1_write(TEF6686_I2C_ADDR, buf, (uint8_t)(1U + len))) return false;
+        tef_delay_ms(2U);
+    }
+    if (!tef_patch_cmd(0x1CU, 0x00U, 0x00U, 50U)) return false;
+    if (!tef_patch_cmd(0x14U, 0x00U, 0x01U, 2U)) return false;
+    tef_delay_ms(50U);
+    return true;
+}
+
 static bool s_variant_known;
 static uint8_t s_variant;
 static bool s_sam;
@@ -376,12 +416,7 @@ static bool tef_init_variant(uint8_t variant)
     uint8_t rst[5] = { 0x1EU, 0x5AU, 0x01U, 0x5AU, 0x5AU };
     if (!tef6686_write_raw(rst, 5U)) return false;
     tef_delay_ms(100U);
-    const uint8_t *dsp;
-    uint16_t dsp_len;
-    if (variant == TEF_VARIANT_AIR) { dsp = tef_dsp_air; dsp_len = (uint16_t)TEF_DSP_AIR_LEN; }
-    else if (variant == TEF_VARIANT_SSB) { dsp = tef_dsp_ssb; dsp_len = (uint16_t)TEF_DSP_SSB_LEN; }
-    else { dsp = tef_dsp_normal; dsp_len = (uint16_t)TEF_DSP_NORMAL_LEN; }
-    if (!tef6686_load_chunks(dsp, dsp_len)) return false;
+    if (!tef6686_load_patch_variant(variant)) return false;
     tef_delay_ms(10U);
 
     static const uint8_t unlock102[7] = { 0x40U, 0x02U, 0x01U, 0x78U, 0xE7U, 0x88U, 0x73U };

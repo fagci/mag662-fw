@@ -159,95 +159,6 @@ static void gpio_analog(GPIO_TypeDef *port, uint8_t pin)
     port->MODER |= (3UL << shift);
 }
 
-/* ---------------- TEF6686 ---------------- */
-static void cmd_tefid(void)
-{
-    uint16_t id[4] = {0};
-    tef6686_bus_init();
-    bool ok = tef6686_get_cmd(0x40U, 130U, id, 4U);
-    uart_puts("TEF id ok="); uart_u8(ok ? 1U : 0U);
-    for (uint8_t i = 0U; i < 4U; i++) {
-        uart_putc(' '); uart_hex8((uint8_t)(id[i] >> 8)); uart_hex8((uint8_t)id[i]);
-    }
-    uart_puts("\r\n");
-}
-static void cmd_tefrds(void)
-{
-    uint16_t r[6] = {0};
-    tef6686_bus_init();
-    bool ok = tef6686_get_rds(r);
-    uart_puts("TEF rds ok="); uart_u8(ok ? 1U : 0U);
-    for (uint8_t i = 0U; i < 6U; i++) {
-        uart_putc(' '); uart_hex8((uint8_t)(r[i] >> 8)); uart_hex8((uint8_t)(r[i]));
-    }
-    uart_puts("\r\n");
-}
-static void cmd_tefstate(void)
-{
-    tef6686_bus_init();
-    int16_t st = tef6686_get_state();
-    uart_puts("TEF state=");
-    if (st < 0) uart_puts("ERR"); else uart_i16(st);
-    uart_puts("\r\n");
-}
-static void cmd_tefinit(void)
-{
-    bool ok = tef6686_full_init();
-    int16_t st = tef6686_get_state();
-    uart_puts("TEF init ok="); uart_u8(ok ? 1U : 0U);
-    uart_puts(" state=");
-    if (st < 0) uart_puts("ERR"); else uart_i16(st);
-    uart_puts("\r\n");
-}
-static void cmd_teftune(const char *arg)
-{
-    uint32_t khz = 0U;
-    while (*arg >= '0' && *arg <= '9') { khz = khz * 10U + (uint32_t)(*arg - '0'); arg++; }
-    tef6686_bus_init();
-    bool ok = tef6686_set_frequency_khz(khz);
-    uart_puts("TEF tune ok="); uart_u8(ok ? 1U : 0U);
-    uart_puts(" khz="); uart_u32(khz);
-    uart_puts("\r\n");
-}
-static void cmd_tefref(const char *arg)
-{
-    uint32_t hz = 0U;
-    while (*arg >= '0' && *arg <= '9') { hz = hz * 10U + (uint32_t)(*arg - '0'); arg++; }
-    tef6686_bus_init();
-    bool ok = tef6686_set_ref_clock(hz);
-    int16_t st = tef6686_get_state();
-    uart_puts("TEF ref ok="); uart_u8(ok ? 1U : 0U);
-    uart_puts(" hz="); uart_u32(hz);
-    uart_puts(" state=");
-    if (st < 0) uart_puts("ERR"); else uart_i16(st);
-    uart_puts("\r\n");
-}
-static void cmd_tefvol(const char *arg)
-{
-    int16_t v = 0;
-    while (*arg >= '0' && *arg <= '9') { v = (int16_t)(v * 10 + (int16_t)(*arg - '0')); arg++; }
-    tef6686_bus_init();
-    bool ok = tef6686_set_volume(v);
-    uart_puts("TEF vol ok="); uart_u8(ok ? 1U : 0U);
-    uart_puts(" vol="); uart_i16(v);
-    uart_puts("\r\n");
-}
-static void cmd_tefstat(void)
-{
-    uint16_t q[7] = {0};
-    uint16_t status = 0U;
-    tef6686_bus_init();
-    bool okq = tef6686_get_quality(q);
-    bool oks = tef6686_get_status(&status);
-    uart_puts("TEF stat q="); uart_u8(okq ? 1U : 0U);
-    for (uint8_t i = 0U; i < 7U; i++) {
-        uart_putc(' '); uart_i16((int16_t)q[i]);
-    }
-    uart_puts(" st="); uart_u8(oks ? 1U : 0U);
-    uart_putc(' '); uart_hex8((uint8_t)(status >> 8)); uart_hex8((uint8_t)status);
-    uart_puts("\r\n");
-}
-
 /* ---------------- Simple radio UI ---------------- */
 static void ui_input_pu(GPIO_TypeDef *port, uint8_t pin)
 {
@@ -3018,11 +2929,6 @@ static void cmd_mpx(void)
 #endif
 
 /* ---------------- Shell ---------------- */
-static void cmd_help(void)
-{
-    uart_puts("commands: help, ui, tefstate, tefinit, teftune <khz>, tefvol <0..100>, tefstat, tefid, tefrds, tefref <hz>, boot\r\n");
-}
-
 int main(void)
 {
     usart1_init();
@@ -3033,16 +2939,7 @@ int main(void)
     for (;;) {
         uart_puts("> ");
         uart_gets(line, sizeof(line));
-        if (str_eq(line, "help")) cmd_help();
-        else if (str_eq(line, "tefstate") || str_eq(line, "tef")) cmd_tefstate();
-        else if (str_eq(line, "tefinit")) cmd_tefinit();
-        else if (str_eq(line, "tefstat")) cmd_tefstat();
-        else if (str_eq(line, "tefid")) cmd_tefid();
-        else if (str_eq(line, "tefrds")) cmd_tefrds();
-        else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='r' && line[4]=='e' && line[5]=='f' && line[6]==' ') cmd_tefref(&line[7]);
-        else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='v' && line[4]=='o' && line[5]=='l' && line[6]==' ') cmd_tefvol(&line[7]);
-        else if (line[0]=='t' && line[1]=='e' && line[2]=='f' && line[3]=='t' && line[4]=='u' && line[5]=='n' && line[6]=='e' && line[7]==' ') cmd_teftune(&line[8]);
-        else if (str_eq(line, "ui")) cmd_ui();
+        if (str_eq(line, "ui")) cmd_ui();
 #if ENABLE_MPX_SPECTRUM
         else if (str_eq(line, "mpx")) cmd_mpx();
 #endif
