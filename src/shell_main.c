@@ -379,7 +379,8 @@ static uint32_t ui_step10(void)
     const Band *b = band_at(g_radio.band);
     uint32_t s = b->step_khz * 100U;
     if (g_radio.step_fine) {
-        if (s >= 10000U) s /= 10U;
+        if (b->mode == BAND_MODE_AIR || b->mode == BAND_MODE_NFM) s = 10U;
+        else if (s >= 10000U) s /= 10U;
         else if (s > 100U) s = 100U;
     }
     if (s == 0U) s = 1U;
@@ -773,6 +774,8 @@ static uint8_t ui_txt_mode;
 static char ui_rds_ps[9] = "        ";
 static bool ui_rds_have;
 static uint16_t ui_rds_pi;
+static uint16_t ui_rds_pi_cand;
+static uint8_t ui_rds_pi_cnt;
 static uint8_t ui_rds_pty;
 static bool ui_rds_pi_valid;
 static bool ui_rds_pty_valid;
@@ -815,6 +818,8 @@ static bool ui_rds_clear(void)
     ui_rds_pi_valid = false;
     ui_rds_pty_valid = false;
     ui_rds_pi = 0U;
+    ui_rds_pi_cand = 0U;
+    ui_rds_pi_cnt = 0U;
     ui_rds_pty = 0U;
     for (uint8_t i = 0U; i < 8U; i++) ui_rds_ps[i] = ' ';
     ui_rds_ps[8] = '\0';
@@ -857,10 +862,18 @@ static bool ui_rds_poll(void)
     uint8_t ce = (uint8_t)((err >> 10) & 3U);
     uint8_t de = (uint8_t)((err >> 8) & 3U);
     bool changed = false;
-    if (ae <= 1U && A != 0U && (!ui_rds_pi_valid || ui_rds_pi != A)) {
-        ui_rds_pi = A;
-        ui_rds_pi_valid = true;
-        changed = true;
+    if (ae == 0U && A != 0U) {
+        if (A == ui_rds_pi_cand) {
+            if (ui_rds_pi_cnt < 3U) ui_rds_pi_cnt++;
+        } else {
+            ui_rds_pi_cand = A;
+            ui_rds_pi_cnt = 1U;
+        }
+        if (ui_rds_pi_cnt >= 2U && (!ui_rds_pi_valid || ui_rds_pi != A)) {
+            ui_rds_pi = A;
+            ui_rds_pi_valid = true;
+            changed = true;
+        }
     }
     if (be <= 1U) {
         uint8_t pty = (uint8_t)((B >> 5) & 0x1FU);
